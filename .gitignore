@@ -4,6 +4,8 @@ out/
 .vscode/
 .idea/
 .cache/
+node_modules/
+.CyDocBuild/internal/
 CMakeUserPresets.json
 .env
 .env.*

@@ -342,6 +342,10 @@ install(DIRECTORY include/cyvitryx DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(DIRECTORY shaders/cyvitryx DESTINATION "${CYVITRYX_INSTALL_SHADERS_DIR}")
 install(DIRECTORY third_party/licenses DESTINATION "${CMAKE_INSTALL_DATADIR}/CyVitryx")
 install(FILES LICENSE VERSION.md third_party/manifest.json DESTINATION "${CMAKE_INSTALL_DATADIR}/CyVitryx")
+install(FILES VERSION.fr.md DESTINATION "${CMAKE_INSTALL_DATADIR}/CyVitryx")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Documentation/Documentation.html")
+    install(DIRECTORY Documentation DESTINATION "${CMAKE_INSTALL_DATADIR}/CyVitryx")
+endif()
 
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CyVitryxConfig.cmake.in"

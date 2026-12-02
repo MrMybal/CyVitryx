@@ -1,0 +1,5 @@
+* text=auto eol=lf
+
+# Preserve the exact bytes recorded in the vendored-source manifest.
+third_party/** -text
+*.tgz -text

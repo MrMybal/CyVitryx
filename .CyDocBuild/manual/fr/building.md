@@ -1,0 +1,41 @@
+---
+id: building
+title: Compiler et installer la bibliothèque
+description: Choisissez les dépendances, les modules optionnels et le préfixe d’installation.
+section: Introduction
+parent: quickstart
+order: 20
+sourceRevision: 1
+---
+
+## Paquets requis {#requirements}
+
+Utilisez CMake 3.24 ou plus et un compilateur C++20. Les assistants demandent Python 3. Sous Windows, le générateur par défaut est Visual Studio 2022 x64 ; ailleurs, c’est Ninja. Installez d’abord CySokl 0.2 et CySkalyr 0.10, avec des variantes statiques/partagées identiques.
+
+CMake cherche leurs paquets installés dans les dossiers voisins `build/install`, ou `build/install-linux` sous Linux. Pour une autre organisation, fournissez les préfixes d’installation avec `CMAKE_PREFIX_PATH` ou l’option `--prefix-path` de l’assistant.
+
+```sh
+python scripts/build.py --install build/install
+```
+
+Cette commande compile le cœur, les programmes de tests CPU et les exemples, puis installe le paquet. Utilisez `python3` sur les systèmes où cette commande désigne Python 3. La configuration ne télécharge pas les dépendances C/C++ ; stb_truetype, volk et Vulkan-Headers sont déjà intégrés aux sources.
+
+## Choisir les composants optionnels {#options}
+
+| Option CMake | Défaut | Rôle |
+| --- | --- | --- |
+| `CYVITRYX_BUILD_TESTS` | OFF | Programmes de régression CPU. |
+| `CYVITRYX_BUILD_EXAMPLES` | OFF | Exemples console d’intégration. |
+| `CYVITRYX_BUILD_GPU_TESTS` | OFF | Exécuteur Vulkan 1.3 hors écran et régression GPU. |
+| `CYVITRYX_BUILD_MEASUREMENTS` | OFF | Programme de mesures des performances. |
+| `CYVITRYX_ENABLE_CYVEYL` | OFF | Intégration optionnelle au graphe Cyveyl. |
+| `CYVITRYX_SANITIZE_ADDRESS` | OFF | Configuration des outils de détection du compilateur. |
+| `CYVITRYX_REQUIRE_VALIDATION_LAYERS` | OFF | Échec des contrôles GPU si la validation Khronos est absente. |
+
+L’assistant active les tests et les exemples ; `--no-tests` désactive les tests. `--gpu` active la voie GPU ; `--cyveyl` active l’intégration Cyveyl installée. Pour Android ARM64, `scripts/build_android.py --help` décrit les paramètres du NDK et des dépendances compilées pour la cible ; le niveau d’API par défaut est 28. La présence de ces sources ne prouve pas la compatibilité avec un appareil.
+
+## Slang et fichiers installés {#installation}
+
+Sélectionnez Slang avec `--slang-dir`, `CYVITRYX_SLANG_DIR`, `SLANG_DIR`, `VULKAN_SDK` ou `PATH`. Le cœur CPU peut être compilé sans `slangc` ; la validation des shaders reste alors désactivée.
+
+Le paquet installé comprend les en-têtes publics, bibliothèques, cibles CMake, shaders, manifeste des sources intégrées et notices de licences. Son manuel se trouve dans `share/CyVitryx/Documentation`. `CyVitryx_SHADERS_DIR` et `CyVitryx_SLANG_INCLUDE_DIRS` exposent les emplacements des shaders et en-têtes installés. Consultez le [choix des cibles](doc:api#targets) et les [solutions aux erreurs de configuration](doc:troubleshooting).
