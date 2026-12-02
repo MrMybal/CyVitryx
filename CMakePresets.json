@@ -1,0 +1,85 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "windows-x64-release",
+      "displayName": "Windows x64 Release (MSVC)",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/windows-x64-release",
+      "cacheVariables": {
+        "CYVITRYX_BUILD_TESTS": "ON",
+        "CYVITRYX_BUILD_EXAMPLES": "ON"
+      }
+    },
+    {
+      "name": "windows-x64-gpu",
+      "displayName": "Windows x64 Release + GPU Tests",
+      "inherits": "windows-x64-release",
+      "binaryDir": "${sourceDir}/build/windows-x64-gpu",
+      "cacheVariables": {
+        "CYVITRYX_BUILD_GPU_TESTS": "ON",
+        "CYVITRYX_BUILD_MEASUREMENTS": "ON"
+      }
+    },
+    {
+      "name": "windows-x64-asan",
+      "displayName": "Windows x64 ASan (MSVC)",
+      "inherits": "windows-x64-release",
+      "binaryDir": "${sourceDir}/build/windows-x64-asan",
+      "cacheVariables": {
+        "CYVITRYX_SANITIZE_ADDRESS": "ON"
+      }
+    },
+    {
+      "name": "portable-release",
+      "displayName": "Portable Release (Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/portable-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CYVITRYX_BUILD_TESTS": "ON",
+        "CYVITRYX_BUILD_EXAMPLES": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-x64-release",
+      "configurePreset": "windows-x64-release",
+      "configuration": "Release"
+    },
+    {
+      "name": "windows-x64-gpu",
+      "configurePreset": "windows-x64-gpu",
+      "configuration": "Release"
+    },
+    {
+      "name": "portable-release",
+      "configurePreset": "portable-release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "windows-x64-release",
+      "configurePreset": "windows-x64-release",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-x64-gpu",
+      "configurePreset": "windows-x64-gpu",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

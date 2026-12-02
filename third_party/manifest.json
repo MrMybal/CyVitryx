@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "policy": "Vendored sources only. Zero network downloads at configure time. stb_truetype is used by CyVitryx::Core for TTF/OTF SDF/MSDF font atlas generation; volk and Vulkan-Headers are used exclusively by optional CyVitryx::VulkanRunner when CYVITRYX_BUILD_GPU_TESTS=ON.",
+  "components": [
+    {
+      "name": "stb_truetype",
+      "version": "1.26",
+      "license": "MIT OR Unlicense",
+      "repository": "https://github.com/nothings/stb",
+      "noticePath": "third_party/licenses/stb.LICENSE.txt",
+      "copyrights": [
+        "Copyright (c) 2017 Sean Barrett"
+      ],
+      "scope": "TTF/OTF outline parsing and SDF/MSDF glyph atlas generation in CyVitryx::Core.",
+      "files": [
+        {
+          "archivePath": "third_party/stb/stb_truetype.h",
+          "sha256": "34071590ed9b3b7a9eed69e3ea540855dc15cc56aa442c3ca8bf03ef9477bc96"
+        }
+      ]
+    },
+    {
+      "name": "volk",
+      "version": "vulkan-sdk-1.4.350.0",
+      "license": "MIT",
+      "repository": "https://github.com/zeux/volk",
+      "noticePath": "third_party/licenses/volk.LICENSE.md",
+      "copyrights": [
+        "Copyright (c) 2018-2026 Arseny Kapoulkine"
+      ],
+      "scope": "Dynamic Vulkan 1.3 meta-loader for optional CyVitryx::VulkanRunner (CYVITRYX_BUILD_GPU_TESTS=ON only).",
+      "files": [
+        {
+          "archivePath": "third_party/volk/LICENSE.md",
+          "sha256": "3d0735018f10ed974f23cccb329befea6445a3f675ee1abafa05338fd09424d2"
+        },
+        {
+          "archivePath": "third_party/volk/volk.h",
+          "sha256": "a31873f8e4f698fdeacc440194e3836cc4dbe54d7173aeeaa82391004f2f9bb1"
+        },
+        {
+          "archivePath": "third_party/volk/volk.c",
+          "sha256": "89e165a7e5c9de480881febe9a4d31ec153a917762fefeddef621465f45e95ac"
+        }
+      ]
+    },
+    {
+      "name": "Vulkan-Headers",
+      "version": "vulkan-sdk-1.4.350.0",
+      "license": "Apache-2.0 OR MIT",
+      "repository": "https://github.com/KhronosGroup/Vulkan-Headers",
+      "noticePath": "third_party/licenses/vulkan-headers.LICENSE.md",
+      "copyrights": [
+        "Copyright 2015-2026 The Khronos Group Inc."
+      ],
+      "scope": "Vulkan 1.3 C API headers for optional CyVitryx::VulkanRunner (zero-SDK builds).",
+      "files": [
+        {
+          "archivePath": "third_party/vulkan-headers/LICENSE.md",
+          "sha256": "f43ba543d73f08f7401d99b697b2b741704eb22b5447a5021fd92b279b297646"
+        },
+        {
+          "archivePath": "third_party/vulkan-headers/include/vulkan/vulkan.h",
+          "sha256": "dfb52fde20c963f4d74829a7a07aef1e822e6fa0df4ea45a26c7effb7c286802"
+        },
+        {
+          "archivePath": "third_party/vulkan-headers/include/vulkan/vulkan_core.h",
+          "sha256": "2f7aa635db9a068294c70de0f90d74c869602c132c30f306cb73b973a3f9b502"
+        }
+      ]
+    }
+  ]
+}
