@@ -53,6 +53,8 @@ struct HotReloadReport {
 class EditorApi {
 public:
     // Topmost widget under `point` in exact paint / Z-order (respecting UiLayer, zOrder, tree order, clip).
+    // The point is mapped through each widget's world transform (Transform2D composed down the hierarchy, as
+    // rendered), so translated / rotated / scaled widgets are hit where they are drawn.
     [[nodiscard]] WidgetId hitTest(const WidgetTree& tree, Vec2 point) const noexcept;
 
     // All widgets under `point` sorted front-to-back (topmost first).
@@ -69,6 +71,7 @@ public:
     [[nodiscard]] EditorLayoutGizmo computeLayoutGizmo(const WidgetTree& tree, WidgetId id) const noexcept;
 
     // Live Hot-Reload: replaces `targetParent`'s children from `doc` while restoring selected widget by `idKey`.
+    // On failure (invalid parent, document nested deeper than kUiDocMaxDepth) the existing children are kept.
     [[nodiscard]] Result<HotReloadReport> hotReload(WidgetTree& tree, WidgetId targetParent, const UiDocument& doc,
                                                     WidgetId currentSelection = {},
                                                     const UiMaterialLibrary* materials = nullptr);

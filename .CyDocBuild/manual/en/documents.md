@@ -4,14 +4,14 @@ title: Documents, templates and host editing
 description: Save an interface, load it into a widget tree and expose editor operations.
 section: Development
 order: 60
-revision: 1
+revision: 2
 previous: materials-animation
 next: input-world
 ---
 
 ## Save and load an interface {#codecs}
 
-`UiDocument` stores a schema version, name, theme and a declarative tree of `UiDocNode` values. Nodes describe layout, inline style, material defaults, content, identifiers and children. `JsonUiDocCodec` encodes deterministic `.cyui` JSON; `BinaryUiDocCodec` provides a compact format with a magic header, schema version and XXH64 integrity check.
+`UiDocument` stores a schema version, name, theme and a declarative tree of `UiDocNode` values. Nodes describe layout, inline style, material defaults, content, identifiers and children. `JsonUiDocCodec` encodes deterministic `.cyui` JSON; `BinaryUiDocCodec` provides a compact format with a magic header, schema version and XXH64 integrity check. The current schema is `kUiDocSchemaVersion` = 2, which adds each node's transform and line height; version 1 files still load (identity transform), and newer versions are rejected. XXH64 detects corruption, not tampering: both decoders treat input as untrusted, cap nesting at `kUiDocMaxDepth` (128) and validate every count before allocating. Floats are written locale-independently in shortest round-trip form; NaN and infinities are written as the strings `"NaN"`, `"Infinity"` and `"-Infinity"`.
 
 Capture a live tree and encode it with the JSON codec:
 

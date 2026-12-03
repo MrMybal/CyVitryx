@@ -1,6 +1,7 @@
 // CyVitryx - src/text/FontAtlas.cpp
 // Copyright (c) 2026 MrMybal CyberAlien — MIT License
 #include "cyvitryx/text/FontAtlas.h"
+#include "debug/Trace.h"
 
 #include <cyskalyr/core/Math.h>
 #include <cyskalyr/core/Scalar.h>
@@ -67,6 +68,283 @@ static u8 distToByte(f32 signedDistPx, f32 pxRange) noexcept {
     const f32 norm = cyskalyr::saturate(0.5f + signedDistPx / (2.0f * pxRange));
     return static_cast<u8>(cyskalyr::round(norm * 255.0f));
 }
+
+// ---------------------------------------------------------------------------
+// sfnt structure validation (run before stb_truetype ever dereferences the buffer)
+// ---------------------------------------------------------------------------
+constexpr u32 kMaxCompositeDepth = 16;          // real fonts nest components 1-3 levels deep
+constexpr u32 kMaxGlyphVertices = 1u << 16;     // bound on a fully expanded (composite) glyph outline
+
+static u16 rdU16(const u8* p) noexcept { return static_cast<u16>((static_cast<u32>(p[0]) << 8) | p[1]); }
+static i16 rdI16(const u8* p) noexcept { return static_cast<i16>(rdU16(p)); }
+static u32 rdU32(const u8* p) noexcept {
+    return (static_cast<u32>(p[0]) << 24) | (static_cast<u32>(p[1]) << 16) | (static_cast<u32>(p[2]) << 8) | p[3];
+}
+
+class SfntValidator {
+public:
+    SfntValidator(const u8* data, usize size, usize fontStart) noexcept : d_(data), size_(size), start_(fontStart) {}
+
+    // Returns nullptr when the font is structurally safe for the stb_truetype calls FontAtlas makes, or a reason.
+    const char* validate() {
+        if (start_ > size_ || size_ - start_ < 12) return "truncated offset table";
+        const u32 numTables = rdU16(d_ + start_ + 4);
+        if (static_cast<u64>(numTables) * 16u > size_ - start_ - 12) return "table directory exceeds buffer";
+        for (u32 i = 0; i < numTables; ++i) {
+            const u8* rec = d_ + start_ + 12 + static_cast<usize>(i) * 16u;
+            const u64 off = rdU32(rec + 8);
+            const u64 len = rdU32(rec + 12);
+            if (off + len > size_) return "table record exceeds buffer";
+        }
+        if (!find("cmap", cmap_) || !find("head", head_) || !find("hhea", hhea_) || !find("hmtx", hmtx_) ||
+            !find("maxp", maxp_)) {
+            return "missing required table (cmap/head/hhea/hmtx/maxp)";
+        }
+        if (head_.len < 54) return "head table too short";
+        if (hhea_.len < 36) return "hhea table too short";
+        if (maxp_.len < 6) return "maxp table too short";
+        numGlyphs_ = rdU16(d_ + maxp_.off + 4);
+        const i32 fheight = static_cast<i32>(rdI16(d_ + hhea_.off + 4)) - static_cast<i32>(rdI16(d_ + hhea_.off + 6));
+        if (fheight <= 0) return "invalid hhea ascent/descent";
+
+        const u32 numHMetrics = rdU16(d_ + hhea_.off + 34);
+        if (numGlyphs_ > 0 && numHMetrics == 0) return "hhea.numberOfHMetrics is zero";
+        const u64 hmtxNeed = static_cast<u64>(numHMetrics) * 4u +
+                             (numGlyphs_ > numHMetrics ? static_cast<u64>(numGlyphs_ - numHMetrics) * 2u : 0u);
+        if (hmtxNeed > hmtx_.len) return "hmtx table too short";
+
+        if (const char* err = validateCmap()) return err;
+
+        Table glyf{};
+        if (find("glyf", glyf) && glyf.off != 0) {
+            return validateGlyf(glyf);
+        }
+        Table cff{};
+        if (!find("CFF ", cff) || cff.off == 0) return "no glyf or CFF outlines";
+        // CFF charstrings are parsed by stb_truetype through its own (loosely bounded) reader: see FontAtlas.h.
+        return nullptr;
+    }
+
+    [[nodiscard]] u32 numGlyphs() const noexcept { return numGlyphs_; }
+
+private:
+    struct Table {
+        usize off = 0;
+        usize len = 0;
+    };
+
+    // Mirrors stbtt__find_table: the first record with the tag wins.
+    bool find(const char* tag, Table& out) const noexcept {
+        const u32 numTables = rdU16(d_ + start_ + 4);
+        for (u32 i = 0; i < numTables; ++i) {
+            const u8* rec = d_ + start_ + 12 + static_cast<usize>(i) * 16u;
+            if (std::memcmp(rec, tag, 4) == 0) {
+                out.off = rdU32(rec + 8);
+                out.len = rdU32(rec + 12);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Validates the single cmap subtable stb_truetype will use, against the cmap table bounds, mirroring the reads
+    // of stbtt_FindGlyphIndex. Selection reproduces stbtt_InitFont exactly: the encoding records are scanned in
+    // order and the LAST MS Unicode BMP/full (3,1)/(3,10) or Unicode-platform (0,*) record wins; the last MS symbol
+    // (3,0) record is the fallback when there is none. Other subtables (e.g. the format 14 Unicode Variation
+    // Sequences of (0,5), common in CJK and emoji fonts) are never read by stb and are not validated.
+    const char* validateCmap() const noexcept {
+        if (cmap_.len < 4) return "cmap table too short";
+        const u32 numSub = rdU16(d_ + cmap_.off + 2);
+        if (4u + static_cast<u64>(numSub) * 8u > cmap_.len) return "cmap encoding records exceed table";
+        bool haveUnicode = false;
+        bool haveSymbol = false;
+        u64 unicodeOff = 0;
+        u64 symbolOff = 0;
+        for (u32 i = 0; i < numSub; ++i) {
+            const u8* rec = d_ + cmap_.off + 4 + static_cast<usize>(i) * 8u;
+            const u16 platform = rdU16(rec);
+            const u16 encoding = rdU16(rec + 2);
+            if (platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10))) {
+                haveUnicode = true;
+                unicodeOff = rdU32(rec + 4);
+            } else if (platform == 3 && encoding == 0) {
+                haveSymbol = true;
+                symbolOff = rdU32(rec + 4);
+            }
+        }
+        if (!haveUnicode && !haveSymbol) return "no Unicode cmap subtable";
+        const u64 subOff = haveUnicode ? unicodeOff : symbolOff;
+        {
+            if (subOff + 4 > cmap_.len) return "cmap subtable offset out of range";
+            const u8* sub = d_ + cmap_.off + subOff;
+            const u64 avail = cmap_.len - subOff;
+            const u16 format = rdU16(sub);
+            if (format == 0) {
+                const u32 bytes = rdU16(sub + 2);
+                if (bytes > avail) return "cmap format 0 out of range";
+            } else if (format == 6) {
+                if (avail < 10) return "cmap format 6 header out of range";
+                const u64 count = rdU16(sub + 8);
+                if (10u + count * 2u > avail) return "cmap format 6 out of range";
+            } else if (format == 4) {
+                if (avail < 14) return "cmap format 4 header out of range";
+                const u32 segCount = rdU16(sub + 6) >> 1;
+                const u32 searchRange = rdU16(sub + 8) >> 1;
+                const u32 entrySelector = rdU16(sub + 10);
+                const u32 rangeShift = rdU16(sub + 12) >> 1;
+                if (segCount == 0) return "cmap format 4 has no segments";
+                // stb's binary search trusts these header fields: require the exact spec relationship.
+                if (entrySelector > 15 || searchRange != (1u << entrySelector) || searchRange > segCount ||
+                    searchRange * 2u <= segCount || rangeShift != segCount - searchRange) {
+                    return "cmap format 4 search parameters inconsistent";
+                }
+                const u64 arraysEnd = 16u + static_cast<u64>(segCount) * 8u;
+                if (arraysEnd > avail) return "cmap format 4 arrays out of range";
+                const usize endCount = 14;
+                const usize startCount = 16 + static_cast<usize>(segCount) * 2u;
+                const usize idRangeOffset = 16 + static_cast<usize>(segCount) * 6u;
+                for (u32 s = 0; s < segCount; ++s) {
+                    const u32 segStart = rdU16(sub + startCount + s * 2u);
+                    const u32 segEnd = rdU16(sub + endCount + s * 2u);
+                    const u32 ro = rdU16(sub + idRangeOffset + s * 2u);
+                    if (ro == 0 || segStart > segEnd) continue;
+                    const u64 last = idRangeOffset + s * 2u + static_cast<u64>(ro) + (segEnd - segStart) * 2u + 2u;
+                    if (last > avail) return "cmap format 4 glyph id array out of range";
+                }
+            } else if (format == 12 || format == 13) {
+                if (avail < 16) return "cmap format 12/13 header out of range";
+                const u64 groups = rdU32(sub + 12);
+                if (16u + groups * 12u > avail) return "cmap format 12/13 groups out of range";
+            } else {
+                return "unsupported cmap subtable format"; // stb_truetype asserts on these
+            }
+        }
+        return nullptr;
+    }
+
+    // Validates loca/glyf so that every glyph outline stb_truetype may decode lies inside the glyf table, and that
+    // composite glyphs form a shallow acyclic graph of bounded expanded size.
+    const char* validateGlyf(const Table& glyf) {
+        Table loca{};
+        if (!find("loca", loca)) return "glyf font without loca";
+        const u32 locFormat = rdU16(d_ + head_.off + 50);
+        if (locFormat > 1) return "invalid head.indexToLocFormat";
+        const u64 entrySize = locFormat == 0 ? 2u : 4u;
+        if ((static_cast<u64>(numGlyphs_) + 1u) * entrySize > loca.len) return "loca table too short";
+
+        auto locaAt = [&](u32 i) -> u64 {
+            const u8* p = d_ + loca.off + static_cast<usize>(i) * entrySize;
+            return locFormat == 0 ? static_cast<u64>(rdU16(p)) * 2u : static_cast<u64>(rdU32(p));
+        };
+
+        cost_.assign(numGlyphs_, 0u);
+        state_.assign(numGlyphs_, 0u);
+        children_.assign(numGlyphs_, {});
+        std::vector<u8> flags;
+        for (u32 g = 0; g < numGlyphs_; ++g) {
+            const u64 a = locaAt(g);
+            const u64 b = locaAt(g + 1);
+            if (a == b) continue; // empty glyph (stb returns no outline)
+            if (a > b || b > glyf.len) return "loca entry out of range";
+            if (b - a < 10) return "glyph header truncated";
+            const u8* gp = d_ + glyf.off + a;
+            const u8* ge = d_ + glyf.off + b;
+            const i32 numContours = rdI16(gp);
+            if (numContours > 0) {
+                const u8* endPts = gp + 10;
+                if (static_cast<u64>(ge - gp) < 12u + static_cast<u64>(numContours) * 2u) return "glyph contours truncated";
+                i32 prev = -1;
+                for (i32 c = 0; c < numContours; ++c) {
+                    const i32 e = rdU16(endPts + c * 2);
+                    if (e <= prev) return "glyph contour end points not increasing";
+                    prev = e;
+                }
+                const u32 numPoints = static_cast<u32>(prev) + 1u;
+                const u8* p = endPts + numContours * 2;
+                const u32 insLen = rdU16(p);
+                p += 2;
+                if (static_cast<u64>(ge - p) < insLen) return "glyph instructions truncated";
+                p += insLen;
+                flags.resize(numPoints);
+                u32 repeat = 0;
+                u8 f = 0;
+                for (u32 i = 0; i < numPoints; ++i) {
+                    if (repeat == 0) {
+                        if (p >= ge) return "glyph flags truncated";
+                        f = *p++;
+                        if (f & 8u) {
+                            if (p >= ge) return "glyph flags truncated";
+                            repeat = *p++;
+                        }
+                    } else {
+                        --repeat;
+                    }
+                    flags[i] = f;
+                }
+                u64 coordBytes = 0;
+                for (u32 i = 0; i < numPoints; ++i) {
+                    coordBytes += (flags[i] & 2u) ? 1u : ((flags[i] & 16u) ? 0u : 2u);
+                    coordBytes += (flags[i] & 4u) ? 1u : ((flags[i] & 32u) ? 0u : 2u);
+                }
+                if (coordBytes > static_cast<u64>(ge - p)) return "glyph coordinates truncated";
+                cost_[g] = numPoints + 2u * static_cast<u32>(numContours);
+                if (cost_[g] > kMaxGlyphVertices) return "glyph outline too large";
+            } else if (numContours < 0) {
+                const u8* p = gp + 10;
+                while (true) {
+                    if (ge - p < 4) return "composite glyph component truncated";
+                    const u16 cf = rdU16(p);
+                    const u16 child = rdU16(p + 2);
+                    p += 4;
+                    if ((cf & 2u) == 0) return "composite point matching unsupported"; // stb asserts on it
+                    usize extra = (cf & 1u) ? 4u : 2u;
+                    if (cf & 8u) {
+                        extra += 2u;
+                    } else if (cf & 0x40u) {
+                        extra += 4u;
+                    } else if (cf & 0x80u) {
+                        extra += 8u;
+                    }
+                    if (static_cast<usize>(ge - p) < extra) return "composite glyph component truncated";
+                    p += extra;
+                    if (child >= numGlyphs_) return "composite glyph references an invalid glyph";
+                    children_[g].push_back(child);
+                    if ((cf & 0x20u) == 0) break; // MORE_COMPONENTS
+                }
+                state_[g] = 3; // composite, cost resolved below
+            }
+        }
+        for (u32 g = 0; g < numGlyphs_; ++g) {
+            if (state_[g] == 3 && !resolveComposite(g, 0)) return "composite glyph cycle, depth or size limit exceeded";
+        }
+        return nullptr;
+    }
+
+    // Recursion bounded by kMaxCompositeDepth; each glyph is resolved once (memoized).
+    bool resolveComposite(u32 g, u32 depth) {
+        if (state_[g] == 2 || state_[g] == 0) return true; // resolved, or simple/empty
+        if (state_[g] == 1 || depth > kMaxCompositeDepth) return false; // cycle or too deep
+        state_[g] = 1;
+        u64 total = 0;
+        for (const u16 c : children_[g]) {
+            if (!resolveComposite(c, depth + 1)) return false;
+            total += cost_[c];
+            if (total > kMaxGlyphVertices) return false;
+        }
+        cost_[g] = static_cast<u32>(total);
+        state_[g] = 2;
+        return true;
+    }
+
+    const u8* d_;
+    usize size_;
+    usize start_;
+    Table cmap_{}, head_{}, hhea_{}, hmtx_{}, maxp_{};
+    u32 numGlyphs_ = 0;
+    std::vector<u32> cost_;
+    std::vector<u8> state_; // 0 simple/empty, 1 visiting, 2 resolved composite, 3 unresolved composite
+    std::vector<std::vector<u16>> children_;
+};
 
 // Rasterizes an MSDF tile (RGB = colored edge distances, A = true SDF) from stb_truetype outline vertices.
 static void rasterizeMsdfGlyph(const stbtt_vertex* verts, int numVerts, f32 scale, f32 shiftX, f32 shiftY, int tileW,
@@ -153,24 +431,42 @@ u32 FontAtlas::decodeUtf8(const char*& ptr, const char* end) noexcept {
     if (c0 < 0x80u) {
         return c0;
     }
-    if ((c0 & 0xE0u) == 0xC0u && ptr < end) {
-        const u8 c1 = static_cast<u8>(*ptr++);
-        return ((static_cast<u32>(c0 & 0x1Fu) << 6) | static_cast<u32>(c1 & 0x3Fu));
+    // Well-formed UTF-8 (Unicode Table 3-7): the lead byte fixes the length and the valid range of the second byte,
+    // which rejects overlong forms (E0 80..9F, F0 80..8F), surrogates (ED A0..BF) and > U+10FFFF (F4 90.., F5..FF).
+    u32 need = 0;
+    u32 cp = 0;
+    u8 lo = 0x80u;
+    u8 hi = 0xBFu;
+    if (c0 >= 0xC2u && c0 <= 0xDFu) {
+        need = 1;
+        cp = c0 & 0x1Fu;
+    } else if (c0 >= 0xE0u && c0 <= 0xEFu) {
+        need = 2;
+        cp = c0 & 0x0Fu;
+        if (c0 == 0xE0u) lo = 0xA0u;
+        if (c0 == 0xEDu) hi = 0x9Fu;
+    } else if (c0 >= 0xF0u && c0 <= 0xF4u) {
+        need = 3;
+        cp = c0 & 0x07u;
+        if (c0 == 0xF0u) lo = 0x90u;
+        if (c0 == 0xF4u) hi = 0x8Fu;
+    } else {
+        return kReplacementCodepoint; // stray continuation byte or invalid lead byte (C0, C1, F5..FF)
     }
-    if ((c0 & 0xF0u) == 0xE0u && ptr + 1 < end) {
-        const u8 c1 = static_cast<u8>(*ptr++);
-        const u8 c2 = static_cast<u8>(*ptr++);
-        return ((static_cast<u32>(c0 & 0x0Fu) << 12) | (static_cast<u32>(c1 & 0x3Fu) << 6) |
-                static_cast<u32>(c2 & 0x3Fu));
+    for (u32 i = 0; i < need; ++i) {
+        if (ptr >= end) {
+            return kReplacementCodepoint; // truncated sequence
+        }
+        const u8 c = static_cast<u8>(*ptr);
+        if (c < lo || c > hi) {
+            return kReplacementCodepoint; // do not consume: the byte starts the next character (e.g. '\n')
+        }
+        ++ptr;
+        cp = (cp << 6) | (c & 0x3Fu);
+        lo = 0x80u;
+        hi = 0xBFu;
     }
-    if ((c0 & 0xF8u) == 0xF0u && ptr + 2 < end) {
-        const u8 c1 = static_cast<u8>(*ptr++);
-        const u8 c2 = static_cast<u8>(*ptr++);
-        const u8 c3 = static_cast<u8>(*ptr++);
-        return ((static_cast<u32>(c0 & 0x07u) << 18) | (static_cast<u32>(c1 & 0x3Fu) << 12) |
-                (static_cast<u32>(c2 & 0x3Fu) << 6) | static_cast<u32>(c3 & 0x3Fu));
-    }
-    return '?';
+    return cp;
 }
 
 Status FontAtlas::loadFromFile(std::string_view filePath, const FontAtlasConfig& config) {
@@ -191,14 +487,29 @@ Status FontAtlas::loadFromFile(std::string_view filePath, const FontAtlasConfig&
 }
 
 Status FontAtlas::loadFromMemory(cysokl::Span<const u8> fontBytes, const FontAtlasConfig& config) {
+    CYV_TRACE_SCOPE("CyVitryx.FontAtlas.loadFromMemory");
     if (fontBytes.empty()) {
         return makeError(UiError::InvalidFont, "FontAtlas::loadFromMemory: empty font buffer");
     }
-    stbtt_fontinfo info{};
+    // stb_truetype never receives the buffer size: check every header it reads before handing the bytes over.
+    // stbtt_GetFontOffsetForIndex reads 12 bytes (16 for a 'ttcf' collection header).
+    if (fontBytes.size() < 12 || (std::memcmp(fontBytes.data(), "ttcf", 4) == 0 && fontBytes.size() < 16)) {
+        return makeError(UiError::InvalidFont, "FontAtlas::loadFromMemory: truncated font header");
+    }
     const int offset = stbtt_GetFontOffsetForIndex(fontBytes.data(), 0);
-    if (offset < 0 || !stbtt_InitFont(&info, fontBytes.data(), offset)) {
+    if (offset < 0) {
         return makeError(UiError::InvalidFont, "FontAtlas::loadFromMemory: invalid TTF/OTF data");
     }
+    SfntValidator validator(fontBytes.data(), fontBytes.size(), static_cast<usize>(offset));
+    if (const char* reason = validator.validate()) {
+        CYV_TRACE_LOG(Warning, "CyVitryx.Text", reason);
+        return makeError(UiError::InvalidFont, "FontAtlas::loadFromMemory: malformed font tables");
+    }
+    stbtt_fontinfo info{};
+    if (!stbtt_InitFont(&info, fontBytes.data(), offset)) {
+        return makeError(UiError::InvalidFont, "FontAtlas::loadFromMemory: invalid TTF/OTF data");
+    }
+    const u32 numGlyphs = validator.numGlyphs();
 
     width_ = config.atlasWidth > 0 ? config.atlasWidth : 512;
     height_ = config.atlasHeight > 0 ? config.atlasHeight : 512;
@@ -210,6 +521,9 @@ Status FontAtlas::loadFromMemory(cysokl::Span<const u8> fontBytes, const FontAtl
     glyphs_.clear();
 
     const f32 scale = stbtt_ScaleForPixelHeight(&info, basePixelHeight_);
+    if (!(scale > 0.0f) || !std::isfinite(scale)) {
+        return makeError(UiError::InvalidFont, "FontAtlas::loadFromMemory: invalid font scale");
+    }
     int asc = 0, desc = 0, lg = 0;
     stbtt_GetFontVMetrics(&info, &asc, &desc, &lg);
     ascent_ = static_cast<f32>(asc) * scale;
@@ -222,31 +536,75 @@ Status FontAtlas::loadFromMemory(cysokl::Span<const u8> fontBytes, const FontAtl
     u32 penX = config.paddingPx;
     u32 penY = config.paddingPx;
     u32 rowH = 0;
+    u32 droppedGlyphs = 0;
 
-    for (u32 cp = config.firstCodepoint; cp <= config.lastCodepoint; ++cp) {
+    // 64-bit loop counter: lastCodepoint == UINT32_MAX must terminate. Codepoints stop at U+10FFFF.
+    const u64 firstCp = config.firstCodepoint;
+    const u64 lastCp = std::min<u64>(config.lastCodepoint, 0x10FFFFu);
+    for (u64 cp64 = firstCp; cp64 <= lastCp; ++cp64) {
+        const u32 cp = static_cast<u32>(cp64);
+        const int glyph = stbtt_FindGlyphIndex(&info, static_cast<int>(cp));
+        // Glyph 0 is .notdef: rasterizing it once per unmapped codepoint wastes the atlas. Indices beyond maxp
+        // (forged cmap) are rejected as well, since stb does not range-check hmtx lookups.
+        if (glyph <= 0 || static_cast<u32>(glyph) >= numGlyphs) {
+            continue;
+        }
+
         int adv = 0, lsb = 0;
-        stbtt_GetCodepointHMetrics(&info, static_cast<int>(cp), &adv, &lsb);
-
-        int gw = 0, gh = 0, xoff = 0, yoff = 0;
-        unsigned char* sdfBitmap = stbtt_GetCodepointSDF(&info, scale, static_cast<int>(cp), sdfPad, 128,
-                                                         pixelDistScale, &gw, &gh, &xoff, &yoff);
+        stbtt_GetGlyphHMetrics(&info, glyph, &adv, &lsb);
 
         GlyphMetrics gm{};
         gm.codepoint = cp;
         gm.advanceX = static_cast<f32>(adv) * scale;
+
+        // Check the padded bitmap box before stb allocates it (w * h is computed in int by stb).
+        int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+        stbtt_GetGlyphBitmapBox(&info, glyph, scale, scale, &bx0, &by0, &bx1, &by1);
+        const i64 boxW = static_cast<i64>(bx1) - bx0 + 2 * sdfPad;
+        const i64 boxH = static_cast<i64>(by1) - by0 + 2 * sdfPad;
+        const i64 usableW = static_cast<i64>(width_) - 2 * static_cast<i64>(config.paddingPx);
+        const i64 usableH = static_cast<i64>(height_) - 2 * static_cast<i64>(config.paddingPx);
+        const bool hasInk = !stbtt_IsGlyphEmpty(&info, glyph);
+        if (hasInk && (boxW > usableW || boxH > usableH)) {
+            ++droppedGlyphs; // can never fit, whatever the packing
+            glyphs_.insertOrAssign(cp, gm);
+            continue;
+        }
+
+        // stbtt_GetGlyphSDF returns no bitmap for an empty box; otherwise its tile is exactly the padded bitmap box
+        // with origin (bx0 - pad, by0 - pad). Packing is decided from that box BEFORE the (costly) SDF is generated,
+        // so a full atlas no longer computes and discards an SDF for every remaining codepoint.
+        const bool hasTile = hasInk && bx0 != bx1 && by0 != by1;
+        int gw = 0, gh = 0, xoff = 0, yoff = 0;
+        if (hasTile) {
+            gw = static_cast<int>(boxW);
+            gh = static_cast<int>(boxH);
+            xoff = bx0 - sdfPad;
+            yoff = by0 - sdfPad;
+        }
         gm.bearing = {static_cast<f32>(xoff), ascent_ + static_cast<f32>(yoff)};
         gm.size = {static_cast<f32>(gw), static_cast<f32>(gh)};
 
-        if (sdfBitmap && gw > 0 && gh > 0) {
+        unsigned char* sdfBitmap = nullptr;
+        if (hasTile && gw > 0 && gh > 0) {
             if (penX + static_cast<u32>(gw) + config.paddingPx > width_) {
                 penX = config.paddingPx;
                 penY += rowH + config.paddingPx;
                 rowH = 0;
             }
-            if (penY + static_cast<u32>(gh) + config.paddingPx <= height_) {
+            const bool fits = penX + static_cast<u32>(gw) + config.paddingPx <= width_ &&
+                              penY + static_cast<u32>(gh) + config.paddingPx <= height_;
+            bool placed = false;
+            if (fits) {
+                int sw = 0, sh = 0, sx = 0, sy = 0;
+                sdfBitmap = stbtt_GetGlyphSDF(&info, scale, glyph, sdfPad, 128, pixelDistScale, &sw, &sh, &sx, &sy);
+                // Always true with the vendored stb (same box computation); a mismatched tile is never written.
+                placed = sdfBitmap != nullptr && sw == gw && sh == gh && sx == xoff && sy == yoff;
+            }
+            if (placed) {
                 if (mode_ == AtlasMode::Msdf) {
                     stbtt_vertex* verts = nullptr;
-                    const int numVerts = stbtt_GetCodepointShape(&info, static_cast<int>(cp), &verts);
+                    const int numVerts = stbtt_GetGlyphShape(&info, glyph, &verts);
                     rasterizeMsdfGlyph(verts, numVerts, scale, static_cast<f32>(xoff), static_cast<f32>(yoff), gw, gh,
                                        pxRange_, sdfBitmap, pixels_.data(), width_, penX, penY);
                     if (verts) {
@@ -277,17 +635,27 @@ Status FontAtlas::loadFromMemory(cysokl::Span<const u8> fontBytes, const FontAtl
 
                 penX += static_cast<u32>(gw) + config.paddingPx;
                 if (static_cast<u32>(gh) > rowH) rowH = static_cast<u32>(gh);
+            } else {
+                ++droppedGlyphs; // atlas full: keep advance metrics so layout stays correct, no SDF generated
             }
+        }
+        if (sdfBitmap) {
             stbtt_FreeSDF(sdfBitmap, nullptr);
         }
 
         glyphs_.insertOrAssign(cp, gm);
     }
 
+    if (droppedGlyphs > 0) {
+        CYV_TRACE_LOG(Warning, "CyVitryx.Text", "Font atlas too small: some glyphs were not rasterized");
+        return makeError(UiError::InvalidFont,
+                         "FontAtlas::loadFromMemory: atlas full, increase atlasWidth/atlasHeight or reduce pixelHeight");
+    }
     return Status::success();
 }
 
 void FontAtlas::buildFallbackAsciiAtlas(const FontAtlasConfig& config) {
+    CYV_TRACE_SCOPE("CyVitryx.FontAtlas.buildFallbackAsciiAtlas");
     width_ = config.atlasWidth > 0 ? config.atlasWidth : 512;
     height_ = config.atlasHeight > 0 ? config.atlasHeight : 512;
     basePixelHeight_ = config.pixelHeight > 4.0f ? config.pixelHeight : 32.0f;

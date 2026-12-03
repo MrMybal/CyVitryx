@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build import ROOT, find_cmake, run  # noqa: E402
+from build import ROOT, add_flavour_arguments, default_build_dir, find_cmake, run  # noqa: E402
 
 CONSUMER_CMAKE = """cmake_minimum_required(VERSION 3.24)
 project(CyVitryxConsumer LANGUAGES CXX)
@@ -24,6 +24,14 @@ if(NOT EXISTS "${CyVitryx_SHADERS_DIR}/cyvitryx/UiComposite.slang")
 endif()
 add_executable(consumer main.cpp)
 target_link_libraries(consumer PRIVATE CyVitryx::CyVitryx)
+if(WIN32 AND CyVitryx_TRACE_ENABLED)
+    get_target_property(trace_type CyInsightLib::CyInsightLib TYPE)
+    if(trace_type STREQUAL "SHARED_LIBRARY")
+        add_custom_command(TARGET consumer POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:consumer> $<TARGET_FILE_DIR:consumer>
+            COMMAND_EXPAND_LISTS)
+    endif()
+endif()
 """
 
 CONSUMER_MAIN = """#include <cyvitryx/CyVitryx.h>
@@ -47,33 +55,56 @@ int main() {
 """
 
 
+def cache_value(build_dir: Path, key: str) -> str:
+    """Value of `key` in the build's CMakeCache.txt ('' when absent)."""
+    cache = build_dir / "CMakeCache.txt"
+    if not cache.exists():
+        return ""
+    for line in cache.read_text(encoding="utf-8").splitlines():
+        if line.startswith(key + ":") and "=" in line:
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--gpu", action="store_true")
-    ap.add_argument("--cyveyl", action="store_true")
-    ap.add_argument("--slang-dir", default=os.environ.get("SLANG_DIR", ""))
-    ap.add_argument("--vk-layer-path", default=os.environ.get("CYVITRYX_VK_LAYER_PATH", ""))
-    ap.add_argument("--config", default="Release")
+    add_flavour_arguments(ap)
     ap.add_argument("--install-prefix", default=str(ROOT / "build" / "install"))
     ap.add_argument("--skip-install", action="store_true")
     args = ap.parse_args()
 
+    # Same flavour flags as build.py, forwarded explicitly, and the same build directory.
     build_cmd = [sys.executable, str(ROOT / "scripts" / "build.py"), "--config", args.config, "--measurements"]
-    if args.gpu:
-        build_cmd.append("--gpu")
-    if args.cyveyl:
-        build_cmd.append("--cyveyl")
+    for flag, enabled in (("--gpu", args.gpu), ("--cyveyl", args.cyveyl), ("--asan", args.asan),
+                          ("--trace", args.trace), ("--trace-fetch", args.trace_fetch)):
+        if enabled:
+            build_cmd.append(flag)
+    if args.prefix_path:
+        build_cmd += ["--prefix-path", args.prefix_path]
     if args.slang_dir:
         build_cmd += ["--slang-dir", args.slang_dir]
     if args.vk_layer_path:
         build_cmd += ["--vk-layer-path", args.vk_layer_path]
-    prefix = Path(args.install_prefix)
-    if not args.skip_install:
+    prefix = Path(args.install_prefix).resolve()
+    # --trace --trace-fetch may build against a CyInsightLib runtime fetched with FetchContent, which
+    # cmake/CyInsight.cmake deliberately refuses to install. Install is then decided after the configure step.
+    install_after_build = args.trace and args.trace_fetch and not args.skip_install
+    if not args.skip_install and not install_after_build:
         build_cmd += ["--install", str(prefix)]
     run(build_cmd)
 
-    suffix = "gpu" if args.gpu else ("cyveyl" if args.cyveyl else "release")
-    build_dir = ROOT / "build" / f"{'windows-x64' if os.name == 'nt' else 'portable'}-{suffix}"
+    build_dir = default_build_dir(args.gpu, args.cyveyl, args.asan, args.trace)
+    if install_after_build:
+        runtime_dir = cache_value(build_dir, "CyInsightLib_DIR")
+        if runtime_dir and not runtime_dir.endswith("-NOTFOUND"):
+            print(f"-- Installed CyInsightLib runtime used ({runtime_dir}): installing the traced package.")
+            run([find_cmake(), "--install", str(build_dir), "--config", args.config, "--prefix", str(prefix)])
+        else:
+            print("-- NOTE: --trace --trace-fetch built against a FETCHED CyInsightLib runtime, which cannot be "
+                  "installed (cmake/CyInsight.cmake refuses it): skipping the install and consumer checks, as with "
+                  "--skip-install. To validate the installed traced package, install CyInsightLib 0.1.0 and run "
+                  "--trace --prefix-path <its prefix> without --trace-fetch.")
+            args.skip_install = True
     ctest = str(Path(find_cmake()).with_name("ctest.exe" if os.name == "nt" else "ctest"))
     env = dict(os.environ)
     if args.vk_layer_path:
@@ -91,8 +122,10 @@ def main() -> int:
             gen = ["-G", "Visual Studio 17 2022", "-A", "x64"] if os.name == "nt" else ["-G", "Ninja"]
             deps = [f"-D{line.split(':', 1)[0]}={line.split('=', 1)[1].strip()}"
                     for line in (build_dir / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
-                    if line.startswith(("CySkalyr_DIR:", "CySokl_DIR:", "Cyveyl_DIR:", "Cyprisme_DIR:"))]
-            run([cmake, "-S", str(src), "-B", str(bdir), *gen, f"-DCMAKE_PREFIX_PATH={prefix}", *deps])
+                    if line.startswith(("CySkalyr_DIR:", "CySokl_DIR:", "Cyveyl_DIR:", "Cyprisme_DIR:", "CyInsightLib_DIR:"))
+                    and not line.split("=", 1)[1].strip().endswith("-NOTFOUND")]
+            prefixes = f"{prefix};{args.prefix_path}" if args.prefix_path else str(prefix)
+            run([cmake, "-S", str(src), "-B", str(bdir), *gen, f"-DCMAKE_PREFIX_PATH={prefixes}", *deps])
             run([cmake, "--build", str(bdir), "--config", args.config])
             exe = bdir / args.config / "consumer.exe" if os.name == "nt" else bdir / "consumer"
             run([str(exe)])

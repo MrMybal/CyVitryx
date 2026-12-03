@@ -1,7 +1,10 @@
 // CyVitryx - src/document/EditorApi.cpp
 // Copyright (c) 2026 MrMybal CyberAlien — MIT License
 #include "cyvitryx/document/EditorApi.h"
+#include "cyvitryx/render/DrawListBuilder.h"
+#include "debug/Trace.h"
 
+#include <cyskalyr/core/Math.h>
 #include <cyskalyr/core/Scalar.h>
 
 #include <algorithm>
@@ -10,6 +13,68 @@ namespace cyvitryx {
 
 namespace {
 
+// World transforms follow DrawListBuilder exactly (UiAffine2D): world = parentWorld * local.
+using HitAffine = UiAffine2D;
+
+static HitAffine localAffine(const Transform2D& t, const Rect2f& r) noexcept { return UiAffine2D::fromWidget(t, r); }
+
+static HitAffine compose(const HitAffine& parent, const HitAffine& local) noexcept {
+    return UiAffine2D::compose(parent, local);
+}
+
+static bool toLayoutSpace(const HitAffine& a, Vec2 p, Vec2& out) noexcept { return a.inverseApply(p, out); }
+
+// Per-node hit evaluation shared by hitTest and hitTestAll: `inside` = the point lies on the transformed widget,
+// `childClipOk` = descendants are not clipped away at this point (clips are tested in each clipper's own space).
+struct NodeHit {
+    HitAffine world{};
+    bool inside = false;
+    bool childClipOk = false;
+};
+
+static NodeHit evalNode(const WidgetNode& n, const HitAffine& parentWorld, bool clipOk, Vec2 point) noexcept {
+    NodeHit h{};
+    h.world = compose(parentWorld, localAffine(n.transform, n.layoutRect));
+    Vec2 local{};
+    h.inside = toLayoutSpace(h.world, point, local) && n.layoutRect.contains(local);
+    h.childClipOk = clipOk && (!n.clipChildren || h.inside);
+    return h;
+}
+
+static Length withUnit(Length current, f32 value) noexcept {
+    // Keep the existing unit (pct/fr/px); an Auto length becomes pixels once it gets an explicit value.
+    return Length{value, current.isAuto() ? LengthUnit::Pixels : current.unit};
+}
+
+static const char* lengthUnitName(LengthUnit u) noexcept {
+    switch (u) {
+    case LengthUnit::Auto: return "auto";
+    case LengthUnit::Pixels: return "px";
+    case LengthUnit::Percent: return "%";
+    case LengthUnit::Fraction: return "fr";
+    }
+    return "px";
+}
+
+static bool parseLengthUnit(std::string_view s, LengthUnit& out) noexcept {
+    if (s == "auto") out = LengthUnit::Auto;
+    else if (s == "px") out = LengthUnit::Pixels;
+    else if (s == "%" || s == "pct") out = LengthUnit::Percent;
+    else if (s == "fr") out = LengthUnit::Fraction;
+    else return false;
+    return true;
+}
+
+static Status applyLengthUnit(Length& len, const BindingValue& value) noexcept {
+    const auto* s = std::get_if<std::string>(&value);
+    LengthUnit unit{};
+    if (!s || !parseLengthUnit(*s, unit)) {
+        return Status(cysokl::ErrorCode::InvalidArgument, "EditorApi::setProperty: unit must be auto, px, %, or fr");
+    }
+    len = (unit == LengthUnit::Auto) ? Length::autoSize() : Length{len.value, unit};
+    return Status::success();
+}
+
 struct HitCandidate {
     WidgetId id{};
     u16 layer = 0;
@@ -17,19 +82,19 @@ struct HitCandidate {
     u32 treeOrder = 0;
 };
 
-static void collectHits(const WidgetTree& tree, WidgetId id, Vec2 point, const Rect2f& clip,
+static void collectHits(const WidgetTree& tree, WidgetId id, Vec2 point, const HitAffine& parentWorld, bool clipOk,
                         std::vector<HitCandidate>& out, u32& counter) {
     const WidgetNode* n = tree.get(id);
     if (!n || n->resolvedStyle.visibility != Visibility::Visible) {
         return;
     }
     const u32 myOrder = counter++;
-    const Rect2f effectiveClip = n->clipChildren ? clip.intersect(n->layoutRect) : clip;
-    if (n->hitTestVisible && clip.contains(point) && n->layoutRect.contains(point)) {
+    const NodeHit h = evalNode(*n, parentWorld, clipOk, point);
+    if (n->hitTestVisible && clipOk && h.inside) {
         out.push_back({id, static_cast<u16>(n->layer), n->zOrder, myOrder});
     }
     for (WidgetId cid : n->children) {
-        collectHits(tree, cid, point, effectiveClip, out, counter);
+        collectHits(tree, cid, point, h.world, h.childClipOk, out, counter);
     }
 }
 
@@ -38,9 +103,13 @@ static void collectHits(const WidgetTree& tree, WidgetId id, Vec2 point, const R
 std::vector<WidgetId> EditorApi::hitTestAll(const WidgetTree& tree, Vec2 point) const {
     std::vector<HitCandidate> candidates;
     u32 counter = 0;
+    // The root rect bounds every hit (it acts as the viewport clip).
     const WidgetNode* root = tree.get(tree.root());
-    const Rect2f rootClip = root ? root->layoutRect : Rect2f{0, 0, 1e6f, 1e6f};
-    collectHits(tree, tree.root(), point, rootClip, candidates, counter);
+    if (!root) return {};
+    Vec2 rootLocal{};
+    const HitAffine rootWorld = localAffine(root->transform, root->layoutRect);
+    const bool rootClipOk = toLayoutSpace(rootWorld, point, rootLocal) && root->layoutRect.contains(rootLocal);
+    collectHits(tree, tree.root(), point, HitAffine{}, rootClipOk, candidates, counter);
 
     // Front-to-back sort (highest layer -> highest zOrder -> latest treeOrder)
     std::sort(candidates.begin(), candidates.end(), [](const HitCandidate& a, const HitCandidate& b) {
@@ -65,13 +134,17 @@ WidgetId EditorApi::hitTest(const WidgetTree& tree, Vec2 point) const noexcept {
     u32 order = 0;
 
     const WidgetNode* root = tree.get(tree.root());
-    const Rect2f rootClip = root ? root->layoutRect : Rect2f{0, 0, 1e6f, 1e6f};
+    if (!root) return best;
+    Vec2 rootLocal{};
+    const HitAffine rootWorld = localAffine(root->transform, root->layoutRect);
+    const bool rootClipOk = toLayoutSpace(rootWorld, point, rootLocal) && root->layoutRect.contains(rootLocal);
 
-    auto visit = [&](auto& self, WidgetId id, const Rect2f& clip) -> void {
+    auto visit = [&](auto& self, WidgetId id, const HitAffine& parentWorld, bool clipOk) -> void {
         const WidgetNode* n = tree.get(id);
         if (!n || n->resolvedStyle.visibility != Visibility::Visible) return;
         const u32 myOrder = order++;
-        if (n->hitTestVisible && clip.contains(point) && n->layoutRect.contains(point)) {
+        const NodeHit h = evalNode(*n, parentWorld, clipOk, point);
+        if (n->hitTestVisible && clipOk && h.inside) {
             const u16 l = static_cast<u16>(n->layer);
             const bool better = !best.isValid() || l > bestLayer || (l == bestLayer && n->zOrder > bestZ) ||
                                 (l == bestLayer && n->zOrder == bestZ && myOrder > bestOrder);
@@ -82,12 +155,11 @@ WidgetId EditorApi::hitTest(const WidgetTree& tree, Vec2 point) const noexcept {
                 bestOrder = myOrder;
             }
         }
-        const Rect2f nextClip = n->clipChildren ? clip.intersect(n->layoutRect) : clip;
         for (WidgetId cid : n->children) {
-            self(self, cid, nextClip);
+            self(self, cid, h.world, h.childClipOk);
         }
     };
-    visit(visit, tree.root(), rootClip);
+    visit(visit, tree.root(), HitAffine{}, rootClipOk);
     return best;
 }
 
@@ -104,6 +176,8 @@ std::vector<EditorPropertyDesc> EditorApi::inspectProperties(const WidgetTree& t
 
     props.push_back({"width", "Layout", EditorPropertyKind::Float, static_cast<f64>(n->layout.width.value), 0, 4096});
     props.push_back({"height", "Layout", EditorPropertyKind::Float, static_cast<f64>(n->layout.height.value), 0, 4096});
+    props.push_back({"widthUnit", "Layout", EditorPropertyKind::String, std::string(lengthUnitName(n->layout.width.unit)), 0, 0});
+    props.push_back({"heightUnit", "Layout", EditorPropertyKind::String, std::string(lengthUnitName(n->layout.height.unit)), 0, 0});
     props.push_back({"flexGrow", "Layout", EditorPropertyKind::Float, static_cast<f64>(n->layout.flexGrow), 0, 16});
 
     props.push_back({"opacity", "Style", EditorPropertyKind::Float, static_cast<f64>(n->resolvedStyle.opacity), 0, 1});
@@ -158,10 +232,16 @@ Status EditorApi::setProperty(WidgetTree& tree, WidgetId id, std::string_view pr
         n->clipChildren = bindingValueToBool(value, false);
         tree.markDirty(id, WidgetDirtyFlags::Layout | WidgetDirtyFlags::Visual);
     } else if (propertyName == "width") {
-        n->layout.width = Length::px(bindingValueToFloat(value, 0.0f));
+        n->layout.width = withUnit(n->layout.width, bindingValueToFloat(value, 0.0f));
+        tree.markDirty(id, WidgetDirtyFlags::Layout);
+    } else if (propertyName == "widthUnit") {
+        CY_TRY(applyLengthUnit(n->layout.width, value));
+        tree.markDirty(id, WidgetDirtyFlags::Layout);
+    } else if (propertyName == "heightUnit") {
+        CY_TRY(applyLengthUnit(n->layout.height, value));
         tree.markDirty(id, WidgetDirtyFlags::Layout);
     } else if (propertyName == "height") {
-        n->layout.height = Length::px(bindingValueToFloat(value, 0.0f));
+        n->layout.height = withUnit(n->layout.height, bindingValueToFloat(value, 0.0f));
         tree.markDirty(id, WidgetDirtyFlags::Layout);
     } else if (propertyName == "flexGrow") {
         n->layout.flexGrow = bindingValueToFloat(value, 0.0f);
@@ -238,14 +318,27 @@ EditorLayoutGizmo EditorApi::computeLayoutGizmo(const WidgetTree& tree, WidgetId
 
 Result<HotReloadReport> EditorApi::hotReload(WidgetTree& tree, WidgetId targetParent, const UiDocument& doc,
                                              WidgetId currentSelection, const UiMaterialLibrary* materials) {
-    const WidgetId parent = tree.isAlive(targetParent) ? targetParent : tree.root();
+    CYV_TRACE_SCOPE("CyVitryx.EditorApi.hotReload");
+    // An invalid or stale targetParent is an error: silently falling back to the root would wipe the whole UI.
+    if (!tree.isAlive(targetParent)) {
+        return makeError(UiError::InvalidWidget, "EditorApi::hotReload: targetParent is not a live widget");
+    }
+    const WidgetId parent = targetParent;
     std::string preservedIdKey;
     if (const WidgetNode* sel = tree.get(currentSelection)) {
         preservedIdKey = sel->idKey;
     }
 
-    CY_TRY(tree.clearChildren(parent));
+    // Transactional: build the new subtree first (instantiateDocument fails without touching the tree, e.g. on a
+    // document nested deeper than kUiDocMaxDepth), and only then drop the previous children. A failed reload
+    // leaves the current UI intact instead of emptying it.
+    const std::vector<WidgetId> previousChildren = tree.get(parent)->children;
     CY_TRY_ASSIGN(WidgetId rebuiltRoot, instantiateDocument(doc, tree, parent, materials));
+    for (const WidgetId old : previousChildren) {
+        if (tree.isAlive(old)) {
+            CY_TRY(tree.destroyWidget(old));
+        }
+    }
 
     ++reloadRevision_;
     HotReloadReport report{};

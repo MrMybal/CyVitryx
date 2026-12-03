@@ -1,6 +1,7 @@
 // CyVitryx - src/document/Templates.cpp
 // Copyright (c) 2026 MrMybal CyberAlien — MIT License
 #include "cyvitryx/document/Templates.h"
+#include "debug/Trace.h"
 
 namespace cyvitryx {
 
@@ -15,7 +16,10 @@ static void applyPrefix(UiDocNode& node, std::string_view prefix) {
     }
 }
 
+// An empty idKey never designates a node (otherwise it would silently match the first node without an idKey,
+// typically the blueprint root).
 static UiDocNode* findNodeByIdKey(UiDocNode& node, std::string_view idKey) {
+    if (idKey.empty()) return nullptr;
     if (node.idKey == idKey) return &node;
     for (auto& c : node.children) {
         if (UiDocNode* hit = findNodeByIdKey(c, idKey)) return hit;
@@ -87,6 +91,7 @@ const UiTemplate* UiTemplateRegistry::find(std::string_view name) const noexcept
 Result<WidgetId> UiTemplateRegistry::instantiate(std::string_view templateName, WidgetTree& tree, WidgetId parent,
                                                  const TemplateInstantiateParams& params,
                                                  const UiMaterialLibrary* materials) const {
+    CYV_TRACE_SCOPE("CyVitryx.UiTemplateRegistry.instantiate");
     const UiTemplate* tmpl = find(templateName);
     if (!tmpl) {
         return makeError(UiError::InvalidTemplate, "UiTemplateRegistry::instantiate: template not found");

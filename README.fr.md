@@ -40,6 +40,7 @@ Les exemples construisent des listes de dessin et exercent les fonctions de la b
 - **Matériaux et mouvement :** matériaux Slang, descriptions de flou d’arrière-plan, timelines, ressorts et transitions d’état, avec animation des paramètres des matériaux.
 - **Documents :** JSON `.cyui`, codec binaire compact avec vérification XXH64, modèles et API d’édition pour l’hôte.
 - **Entrées et panneaux 3D :** routage du pointeur, du clavier et de la manette, navigation spatiale et intersections de rayons avec des panneaux en coordonnées monde ou relatives à la caméra.
+- **Diagnostic optionnel :** portées CPU CyInsightLib, compteurs de dessin et avertissements de documents, collectés par la session partagée de l’application hôte.
 
 ---
 
@@ -82,9 +83,13 @@ Utilisez `--prefix-path` pour les paquets hors de l’arborescence voisine. `--s
 ```sh
 python scripts/build.py --gpu
 python scripts/build.py --cyveyl
+python scripts/build.py --asan
+python scripts/build.py --trace --prefix-path <préfixe-cyinsightlib>
 ```
 
-Les tests GPU demandent un périphérique et un pilote Vulkan 1.3 ainsi que Slang ; `--vk-layer-path` désigne si nécessaire le dossier du manifeste des couches de validation Khronos. L’option Cyveyl demande son paquet installé. L’extension actuelle déclare les passes du graphe, mais n’exécute pas les commandes de rendu.
+L’assistant transmet chaque option `CYVITRYX_*` explicitement à `ON` ou `OFF` : une option omise au lancement suivant est réellement désactivée. Chaque variante a son propre dossier (`build/windows-x64-gpu`, `-cyveyl`, `-asan`, `-release-trace`…), identique à celui des préréglages CMake (`cmake --preset windows-x64-asan`, `ctest --preset windows-x64-asan`).
+
+Les tests GPU demandent un périphérique et un pilote Vulkan 1.3 ainsi que Slang ; `--vk-layer-path` désigne si nécessaire le dossier du manifeste des couches de validation Khronos. Le suivi utilise un CyInsightLib installé (`--prefix-path`) ; ajoutez `--trace-fetch` pour autoriser plutôt le téléchargement du runtime figé. L’option Cyveyl demande son paquet installé. Son extension est expérimentale : elle enregistre les dossiers d’inclusion des shaders CyVitryx (à fournir avec `CyveylUiExtension::setShaderIncludeDirs()`, par exemple depuis `${CyVitryx_SHADERS_DIR}`), mais n’ajoute encore aucune passe au graphe de rendu et ne dessine donc pas l’interface.
 
 Liez un paquet installé à votre application :
 
@@ -95,6 +100,8 @@ target_link_libraries(MyHud PRIVATE CyVitryx::CyVitryx)
 ```
 
 Définissez `CMAKE_PREFIX_PATH` avec les préfixes des paquets installés. Consultez le [manuel d’intégration](Documentation/Documentation.html#/fr/quickstart) et les [options CMake](Documentation/Documentation.html#/fr/building).
+
+Le suivi est désactivé par défaut. `--trace` réutilise un runtime CyInsightLib fourni/installé ou récupère la révision d’intégration figée depuis GitHub. Lancez `cyvitryx_example_trace` dans la compilation instrumentée pour écrire une capture `.cytrace` ; consultez la [gestion de session et le déploiement](Documentation/Documentation.html#/fr/tracing). Cette option n’instrumente pas les dépendances.
 
 </details>
 
@@ -112,6 +119,7 @@ CyVitryx utilise la [licence MIT](LICENSE), copyright © 2026 MrMybal CyberAlien
 | [volk](https://github.com/zeux/volk) | [MIT](third_party/licenses/volk.LICENSE.md) | Chargeur Vulkan intégré ; uniquement pour VulkanRunner optionnel. |
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | [Apache-2.0 OR MIT](third_party/licenses/vulkan-headers.LICENSE.md) | Déclarations Vulkan intégrées ; uniquement pour VulkanRunner optionnel. |
 | Cyveyl | [MIT](third_party/licenses/cyveyl.LICENSE.txt) | Intégration optionnelle au moteur de rendu installé. |
+| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/licenses/cyinsightlib.LICENSE.txt) | Runtime de suivi optionnel partagé avec l’application hôte. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc/tree/v0.2.0) | [MIT](Documentation/DocData/assets/licenses/CyDoc.LICENSE.txt) | Génération du manuel et lecteur distribué ; indépendant de l’exécution C++. |
 
 Conservez les notices complètes fournies avec ces composants. Le [manifeste des sources intégrées](third_party/manifest.json) indique les versions et les empreintes SHA-256 des dépendances C/C++ incluses.

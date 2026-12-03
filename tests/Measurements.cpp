@@ -213,6 +213,73 @@ void benchmark1000AnimatedWidgetsZeroAlloc() {
     CHECK(allocs == 0);
     CHECK(drawList.primitives.size() >= 1000);
     CHECK(avgMs < 5.0);
+
+    // Tile binning for the tiled UiComposite (16x16 tiles, 1080p): steady state allocates nothing, and each
+    // tile only references the primitives overlapping it (instead of pixels x primitives).
+    UiTileBins bins;
+    buildTileBins(drawList, 1920, 1080, gpu::CYV_UI_TILE_SIZE, bins); // warmup (capacity)
+    ScopedZeroAllocCheck binTracker;
+    const auto b0 = Clock::now();
+    for (int f = 0; f < kFrames; ++f) {
+        buildTileBins(drawList, 1920, 1080, gpu::CYV_UI_TILE_SIZE, bins);
+    }
+    const auto b1 = Clock::now();
+    const double binMs = toMs(b1 - b0) / static_cast<double>(kFrames);
+    const double tiles = static_cast<double>(bins.tilesX) * bins.tilesY;
+    const double avgPerTile = static_cast<double>(bins.primIndices.size()) / tiles;
+    std::printf("[BENCH] Tile binning 1080p (%u x %u tiles, %zu refs, %.2f prims/tile vs %zu total): %.3f ms/frame | "
+                "allocs=%llu\n",
+                bins.tilesX, bins.tilesY, bins.primIndices.size(), avgPerTile, drawList.primitives.size(), binMs,
+                static_cast<unsigned long long>(binTracker.allocs()));
+    CHECK(binTracker.allocs() == 0);
+    CHECK(avgPerTile < static_cast<double>(drawList.primitives.size()) / 50.0);
+    CHECK(binMs < 5.0);
+}
+
+// Input dispatch: dragging a slider calls onValueChanged on every pointer move. The callback is invoked in
+// place (no std::function copy), so even a capture too large for the small-buffer optimization costs nothing.
+void benchmarkSliderDragCallbacksZeroAlloc() {
+    using namespace cyvitryx;
+    UiContext ctx;
+    ctx.setDisplayMetrics({800.0f, 600.0f, 1.0f, {}});
+    WidgetTree& tree = ctx.tree();
+    const WidgetId slider = widgets::createSlider(tree, tree.root(), 0.0f, 1.0f, 0.0f);
+    {
+        WidgetNode* n = tree.get(slider);
+        n->layout.anchor = AnchorProps::topLeft(20.0f, 200.0f);
+        n->layout.width = Length::px(400.0f);
+        n->layout.height = Length::px(20.0f);
+    }
+    ctx.update(1.0f / 60.0f);
+
+    struct BigCapture {
+        f32 pad[32] = {};
+    };
+    f32 last = -1.0f;
+    u32 calls = 0;
+    const BigCapture big{};
+    ctx.setCallbacks({.onValueChanged = [&last, &calls, big](WidgetId, f32 v) {
+        last = v + big.pad[0];
+        ++calls;
+    }});
+    CHECK(ctx.pushInput(UiInputEvent::pointerDown({120.0f, 210.0f})));
+    for (int i = 0; i < 8; ++i) ctx.pushInput(UiInputEvent::pointerMove({100.0f + static_cast<f32>(i), 210.0f}));
+
+    constexpr int kMoves = 2000;
+    ScopedZeroAllocCheck tracker;
+    const auto t0 = Clock::now();
+    for (int i = 0; i < kMoves; ++i) {
+        ctx.pushInput(UiInputEvent::pointerMove({20.0f + static_cast<f32>(i % 400), 210.0f}));
+    }
+    const auto t1 = Clock::now();
+    const auto allocs = tracker.allocs();
+    ctx.pushInput(UiInputEvent::pointerUp({20.0f, 210.0f}));
+    std::printf("[BENCH] Slider drag (%d pointer moves, onValueChanged with a %zu-byte capture): %.4f ms/move | "
+                "allocs=%llu\n",
+                kMoves, sizeof(BigCapture), toMs(t1 - t0) / kMoves, static_cast<unsigned long long>(allocs));
+    CHECK(allocs == 0);
+    CHECK(calls >= static_cast<u32>(kMoves));
+    CHECK(last >= 0.0f && last <= 1.0f);
 }
 
 } // namespace
@@ -221,6 +288,7 @@ int main() {
     benchmarkLayout2000Widgets();
     benchmarkVirtualList10000Items();
     benchmark1000AnimatedWidgetsZeroAlloc();
+    benchmarkSliderDragCallbacksZeroAlloc();
     if (gFailures != 0) {
         std::fprintf(stderr, "CyVitryx Measurements FAILED (%d failures)\n", gFailures);
         return EXIT_FAILURE;

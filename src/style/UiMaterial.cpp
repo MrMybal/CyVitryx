@@ -1,6 +1,7 @@
 // CyVitryx - src/style/UiMaterial.cpp
 // Copyright (c) 2026 MrMybal CyberAlien — MIT License
 #include "cyvitryx/style/UiMaterial.h"
+#include "debug/Trace.h"
 
 namespace cyvitryx {
 
@@ -223,12 +224,21 @@ MaterialId UiMaterialLibrary::registerMaterial(UiMaterialDesc desc) {
 }
 
 Status UiMaterialLibrary::reloadMaterial(MaterialId id, UiMaterialDesc updatedDesc) {
+    CYV_TRACE_SCOPE("CyVitryx.UiMaterialLibrary.reloadMaterial");
     Entry* entry = materials_.find(id);
     if (!entry) {
         return makeError(UiError::InvalidMaterial, "reloadMaterial: unknown MaterialId");
     }
     const u32 nextRev = entry->desc.revision + 1;
     if (entry->desc.name != updatedDesc.name) {
+        // Renaming onto a name owned by another material would silently steal its byName_ slot (and leave
+        // the other entry unreachable by name): reject it and keep the library unchanged.
+        if (!updatedDesc.name.empty()) {
+            const MaterialId* owner = byName_.find(Name(updatedDesc.name));
+            if (owner && *owner != id && materials_.find(*owner) != nullptr) {
+                return makeError(UiError::InvalidMaterial, "reloadMaterial: name already used by another material");
+            }
+        }
         if (!entry->desc.name.empty()) {
             byName_.erase(Name(entry->desc.name));
         }

@@ -18,6 +18,16 @@
 
 namespace cyvitryx {
 
+// Current .cyui schema version written by every codec.
+//   v1: initial layout.
+//   v2: adds the node Transform2D and the text lineHeight (both codecs). v1 files are still read (identity
+//       transform, default lineHeight); files with a schema newer than this constant are rejected.
+inline constexpr u32 kUiDocSchemaVersion = 2;
+
+// Maximum node nesting depth (root = 0) accepted by the codecs and by instantiateDocument. Deeper documents are
+// rejected instead of overflowing the stack on recursive encode/decode/instantiate.
+inline constexpr u32 kUiDocMaxDepth = 128;
+
 struct UiDocScalarParam {
     std::string name;
     f32 value = 0.0f;
@@ -70,8 +80,10 @@ struct UiDocNode {
     f32 opacity = 1.0f;
     bool hasTextColor = false;
     Color textColor = Color::white();
-    bool hasFontSize = false;
+    bool hasFontSize = false; // when true, font, fontSize and lineHeight are applied together (StyleProps::setFont)
     f32 fontSize = 16.0f;
+    f32 lineHeight = 1.25f;
+    FontId fontId{}; // Runtime handle: preserved by capture/instantiate (hot reload), not written by the codecs
     Visibility visibility = Visibility::Visible;
 
     // Slang Material binding + animatable uniform defaults
@@ -93,7 +105,9 @@ struct UiDocNode {
 };
 
 struct UiDocument {
-    u32 schemaVersion = 1;
+    // Decoders migrate older files in memory, so a decoded document always reports kUiDocSchemaVersion.
+    // Encoders always write kUiDocSchemaVersion regardless of this field.
+    u32 schemaVersion = kUiDocSchemaVersion;
     std::string name = "Untitled";
     std::string themeName = "CyngineDark";
     UiDocNode root{};
@@ -134,7 +148,8 @@ public:
                                          const UiMaterialLibrary* materials = nullptr,
                                          std::string_view docName = "Captured");
 
-// Instantiates a UiDocument into `tree` under `parent` (or replaces root children if parent is invalid).
+// Instantiates a UiDocument into `tree` under `parent` (or under the tree root if parent is invalid).
+// Fails without touching the tree if the document is nested deeper than kUiDocMaxDepth.
 [[nodiscard]] Result<WidgetId> instantiateDocument(const UiDocument& doc, WidgetTree& tree, WidgetId parent = {},
                                                    const UiMaterialLibrary* materials = nullptr);
 

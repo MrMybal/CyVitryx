@@ -4,14 +4,14 @@ title: Documents, modèles et édition hôte
 description: Enregistrez une interface, rechargez-la dans un arbre et exposez les opérations d’édition.
 section: Développement
 order: 60
-sourceRevision: 1
+sourceRevision: 2
 previous: materials-animation
 next: input-world
 ---
 
 ## Enregistrer et charger une interface {#codecs}
 
-`UiDocument` contient une version de schéma, un nom, un thème et un arbre déclaratif de valeurs `UiDocNode`. Les nœuds décrivent disposition, styles locaux, paramètres initiaux des matériaux, contenu, identifiants et enfants. `JsonUiDocCodec` encode un JSON `.cyui` déterministe ; `BinaryUiDocCodec` propose un format compact avec signature de format, version de schéma et vérification d’intégrité XXH64.
+`UiDocument` contient une version de schéma, un nom, un thème et un arbre déclaratif de valeurs `UiDocNode`. Les nœuds décrivent disposition, styles locaux, paramètres initiaux des matériaux, contenu, identifiants et enfants. `JsonUiDocCodec` encode un JSON `.cyui` déterministe ; `BinaryUiDocCodec` propose un format compact avec signature de format, version de schéma et vérification d’intégrité XXH64. Le schéma actuel est `kUiDocSchemaVersion` = 2, qui ajoute la transformation et la hauteur de ligne de chaque nœud ; les fichiers de version 1 se chargent toujours (transformation identité), et les versions plus récentes sont refusées. XXH64 détecte une corruption, pas une falsification : les deux décodeurs traitent l’entrée comme non fiable, limitent l’imbrication à `kUiDocMaxDepth` (128) et valident chaque compteur avant d’allouer. Les flottants sont écrits indépendamment de la locale, sous leur forme la plus courte relue à l’identique ; NaN et les infinis sont écrits sous forme des chaînes `"NaN"`, `"Infinity"` et `"-Infinity"`.
 
 Capturez un arbre actif et encodez-le avec le codec JSON :
 

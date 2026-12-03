@@ -1,26 +1,39 @@
 // CyVitryx - src/world/WorldSpaceUi.cpp
 // Copyright (c) 2026 MrMybal CyberAlien — MIT License
 #include "cyvitryx/world/WorldSpaceUi.h"
+#include "debug/Trace.h"
 
 #include <cyskalyr/core/Math.h>
 #include <cyskalyr/core/Scalar.h>
+
+#include <cmath>
 
 namespace cyvitryx {
 
 bool WorldSpacePanel::raycastCameraRelative(const cyskalyr::Ray& cameraRelativeRay, const cyskalyr::DVec3& cameraOrigin,
                                             WorldUiRayHit& outHit) const noexcept {
+    CYV_TRACE_SCOPE("CyVitryx.WorldSpacePanel.raycastCameraRelative");
     outHit = WorldUiRayHit{};
     if (!(desc_.widthCm > 0.0f) || !(desc_.heightCm > 0.0f)) {
         return false;
     }
 
+    // Distances are reported along a unit direction: normalize the incoming ray (callers may pass any length).
+    // A zero / non-finite direction yields no hit.
+    const cyskalyr::Vec3 rawDir = cameraRelativeRay.direction;
+    const f32 dirLenSq = rawDir.x * rawDir.x + rawDir.y * rawDir.y + rawDir.z * rawDir.z;
+    if (!(dirLenSq > 1e-12f) || !std::isfinite(dirLenSq)) {
+        return false;
+    }
+    const cyskalyr::Vec3 unitDir = rawDir * (1.0f / std::sqrt(dirLenSq));
+
     const cyskalyr::RigidTransform relPose = cyskalyr::toCameraRelative(desc_.worldPose, cameraOrigin);
     // Transform ray into panel local frame: plane is x == 0, front normal = +X, right = +Y, up = +Z
     const cyskalyr::Vec3 localOrigin = cyskalyr::inverseTransformPoint(relPose, cameraRelativeRay.origin);
-    const cyskalyr::Vec3 localDir = cyskalyr::inverseTransformDirection(relPose, cameraRelativeRay.direction);
+    const cyskalyr::Vec3 localDir = cyskalyr::inverseTransformDirection(relPose, unitDir);
 
-    // Check parallelism with plane x = 0
-    if (cyskalyr::abs(localDir.x) < 1e-6f) {
+    // Check parallelism with plane x = 0 (NaN-safe: every comparison below is written so NaN rejects)
+    if (!(cyskalyr::abs(localDir.x) >= 1e-6f)) {
         return false;
     }
     const bool frontFace = (localDir.x < 0.0f); // approaching +X front face from +X side
@@ -29,14 +42,14 @@ bool WorldSpacePanel::raycastCameraRelative(const cyskalyr::Ray& cameraRelativeR
     }
 
     const f32 t = -localOrigin.x / localDir.x;
-    if (t < 0.0f || t > desc_.maxInteractionDistanceCm) {
+    if (!(t >= 0.0f && t <= desc_.maxInteractionDistanceCm)) {
         return false;
     }
 
     const cyskalyr::Vec3 localHit = localOrigin + localDir * t;
     const f32 halfW = desc_.widthCm * 0.5f;
     const f32 halfH = desc_.heightCm * 0.5f;
-    if (localHit.y < -halfW || localHit.y > halfW || localHit.z < -halfH || localHit.z > halfH) {
+    if (!(localHit.y >= -halfW && localHit.y <= halfW && localHit.z >= -halfH && localHit.z <= halfH)) {
         return false;
     }
 
@@ -56,10 +69,20 @@ bool WorldSpacePanel::raycastCameraRelative(const cyskalyr::Ray& cameraRelativeR
 }
 
 bool WorldSpacePanel::raycastWorld(const cyskalyr::DRay& worldRay, WorldUiRayHit& outHit) const noexcept {
+    CYV_TRACE_SCOPE("CyVitryx.WorldSpacePanel.raycastWorld");
     // Rebase ray relative to panel origin for exact f64->f32 precision even 10,000 km from world origin!
     const cyskalyr::DVec3 origin = desc_.worldPose.translation;
     const cyskalyr::Vec3 relOrig = cyskalyr::toCameraRelative(worldRay.origin, origin);
-    const cyskalyr::Vec3 dirF32 = cyskalyr::normalizeOr(cyskalyr::Vec3(worldRay.direction), cyskalyr::Vec3::forward());
+    // Normalize in f64 before narrowing (huge or tiny directions stay representable). A zero or NaN direction
+    // must not silently fall back to some default axis: it is rejected as a miss.
+    const cyskalyr::DVec3& d = worldRay.direction;
+    const f64 lenSq = d.x * d.x + d.y * d.y + d.z * d.z;
+    if (!(lenSq > 0.0) || !std::isfinite(lenSq)) {
+        outHit = WorldUiRayHit{};
+        return false;
+    }
+    const f64 inv = 1.0 / std::sqrt(lenSq);
+    const cyskalyr::Vec3 dirF32{static_cast<f32>(d.x * inv), static_cast<f32>(d.y * inv), static_cast<f32>(d.z * inv)};
     return raycastCameraRelative(cyskalyr::Ray(relOrig, dirF32), origin, outHit);
 }
 

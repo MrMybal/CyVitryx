@@ -40,6 +40,7 @@ The examples build draw lists and exercise library workflows; they are console p
 - **Materials and motion:** Slang UI materials, backdrop descriptors, timelines, springs and widget state transitions, including animated material parameters.
 - **Documents:** JSON `.cyui`, a compact binary codec with XXH64 verification, templates and host editor APIs.
 - **Input and 3D panels:** Pointer, keyboard and gamepad routing, spatial focus and camera-relative/world-space panel raycasts.
+- **Optional diagnostics:** CyInsightLib CPU scopes, draw counters and document warnings, collected by the host application's shared session.
 
 ---
 
@@ -82,9 +83,13 @@ Use `--prefix-path` for packages outside the sibling layout. Use `--slang-dir` o
 ```sh
 python scripts/build.py --gpu
 python scripts/build.py --cyveyl
+python scripts/build.py --asan
+python scripts/build.py --trace --prefix-path <cyinsightlib-prefix>
 ```
 
-GPU tests need a Vulkan 1.3 device/driver and Slang; `--vk-layer-path` selects a directory containing the Khronos validation-layer manifest when needed. The Cyveyl option needs an installed Cyveyl package. Its current extension records graph pass declarations but does not execute rendering dispatches.
+The helper passes every `CYVITRYX_*` option explicitly `ON` or `OFF`, so a flag omitted on the next run is really disabled. Each flavour gets its own directory (`build/windows-x64-gpu`, `-cyveyl`, `-asan`, `-release-trace`...), matching the CMake presets (`cmake --preset windows-x64-asan`, `ctest --preset windows-x64-asan`).
+
+GPU tests need a Vulkan 1.3 device/driver and Slang; `--vk-layer-path` selects a directory containing the Khronos validation-layer manifest when needed. Tracing uses an installed CyInsightLib (`--prefix-path`); add `--trace-fetch` to allow downloading the pinned runtime instead. The Cyveyl option needs an installed Cyveyl package. Its extension is experimental: it registers the CyVitryx shader include directories (pass them with `CyveylUiExtension::setShaderIncludeDirs()`, for example from `${CyVitryx_SHADERS_DIR}`) but records no render-graph pass yet, so it does not draw the UI.
 
 Link an installed package from your application:
 
@@ -95,6 +100,8 @@ target_link_libraries(MyHud PRIVATE CyVitryx::CyVitryx)
 ```
 
 Set `CMAKE_PREFIX_PATH` to the installed package prefixes. See the [integration manual](Documentation/Documentation.html#/en/quickstart) and [CMake options](Documentation/Documentation.html#/en/building).
+
+Tracing is OFF by default. `--trace` reuses a provided/installed CyInsightLib runtime or retrieves the pinned integration revision from GitHub. Run `cyvitryx_example_trace` from the trace build to write a `.cytrace`; see [session ownership and deployment](Documentation/Documentation.html#/en/tracing). Dependencies are not instrumented by this option.
 
 </details>
 
@@ -112,6 +119,7 @@ CyVitryx uses the [MIT License](LICENSE), copyright © 2026 MrMybal CyberAlien.
 | [volk](https://github.com/zeux/volk) | [MIT](third_party/licenses/volk.LICENSE.md) | Vendored Vulkan loader; optional VulkanRunner only. |
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | [Apache-2.0 OR MIT](third_party/licenses/vulkan-headers.LICENSE.md) | Vendored Vulkan declarations; optional VulkanRunner only. |
 | Cyveyl | [MIT](third_party/licenses/cyveyl.LICENSE.txt) | Optional installed renderer integration. |
+| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/licenses/cyinsightlib.LICENSE.txt) | Optional tracing runtime shared with the host application. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc/tree/v0.2.0) | [MIT](Documentation/DocData/assets/licenses/CyDoc.LICENSE.txt) | Documentation generation and bundled reader; independent of the C++ runtime. |
 
 Retain the complete notices supplied with these components. The [vendored-source manifest](third_party/manifest.json) records the source versions and SHA-256 values for the bundled C/C++ dependencies.

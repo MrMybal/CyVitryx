@@ -1,13 +1,82 @@
 // CyVitryx - src/binding/DataBinding.cpp
 // Copyright (c) 2026 MrMybal CyberAlien — MIT License
 #include "cyvitryx/binding/DataBinding.h"
+#include "debug/Trace.h"
 
 #include <cyskalyr/core/Scalar.h>
 
 #include <algorithm>
-#include <cstdio>
+#include <charconv>
+#include <cmath>
+#include <limits>
+#include <system_error>
 
 namespace cyvitryx {
+
+namespace {
+
+// Shortest round-trip digits of `v`; fixed notation for decimal exponents in [-4, 15) (as "%g" with 15 digits
+// did), scientific otherwise. 100000 -> "100000" (plain shortest to_chars would print "1e+05").
+template <typename T>
+void appendShortest(std::string& out, T v) {
+    char buf[64];
+    auto res = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::scientific);
+    if (res.ec != std::errc{}) {
+        return;
+    }
+    int exp10 = 0;
+    const char* e = std::find(buf, res.ptr, 'e');
+    if (e != res.ptr) {
+        const char* digits = e + 1;
+        if (digits < res.ptr && *digits == '+') {
+            ++digits;
+        }
+        (void)std::from_chars(digits, res.ptr, exp10);
+    }
+    if (exp10 >= -4 && exp10 < 15) {
+        const auto fixedRes = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::fixed);
+        if (fixedRes.ec == std::errc{}) {
+            res = fixedRes;
+        } else {
+            res = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::scientific);
+        }
+    }
+    out.append(buf, res.ptr);
+}
+
+// Locale-independent number formatting for UI text: shortest round-trip representation (0.82 -> "0.82",
+// 82.0 -> "82", 0.001 -> "0.001", 1e-7 -> "1e-07"). Never "%.2f"-truncated, never "1,5".
+// A value exactly representable as f32 (typically a widened f32: slider value, Vec2 component, 0.82f) is printed
+// with the shortest f32 digits, so 0.82f shows "0.82" instead of its f64 expansion "0.819999992847443".
+void appendNumber(std::string& out, f64 v) {
+    if (std::isnan(v)) {
+        out += "NaN";
+        return;
+    }
+    if (std::isinf(v)) {
+        out += v > 0.0 ? "Infinity" : "-Infinity";
+        return;
+    }
+    const bool fitsF32 = std::fabs(v) <= static_cast<f64>(std::numeric_limits<f32>::max()) &&
+                         static_cast<f64>(static_cast<f32>(v)) == v;
+    if (fitsF32) {
+        appendShortest(out, static_cast<f32>(v));
+    } else {
+        appendShortest(out, v);
+    }
+}
+
+void appendFixed2(std::string& out, f32 v) {
+    char buf[64];
+    const auto res = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::fixed, 2);
+    if (res.ec == std::errc{}) {
+        out.append(buf, res.ptr);
+    } else {
+        appendNumber(out, static_cast<f64>(v));
+    }
+}
+
+} // namespace
 
 std::string bindingValueToString(const BindingValue& val) {
     if (const auto* s = std::get_if<std::string>(&val)) {
@@ -19,17 +88,27 @@ std::string bindingValueToString(const BindingValue& val) {
     if (const auto* i = std::get_if<i64>(&val)) {
         return std::to_string(*i);
     }
+    std::string out;
     if (const auto* d = std::get_if<f64>(&val)) {
-        char buf[64];
-        std::snprintf(buf, sizeof(buf), "%.2f", *d);
-        return std::string(buf);
+        appendNumber(out, *d);
+    } else if (const auto* c = std::get_if<Color>(&val)) {
+        out += "rgba(";
+        appendFixed2(out, c->r);
+        out.push_back(',');
+        appendFixed2(out, c->g);
+        out.push_back(',');
+        appendFixed2(out, c->b);
+        out.push_back(',');
+        appendFixed2(out, c->a);
+        out.push_back(')');
+    } else if (const auto* v = std::get_if<Vec2>(&val)) {
+        out.push_back('(');
+        appendNumber(out, static_cast<f64>(v->x));
+        out += ", ";
+        appendNumber(out, static_cast<f64>(v->y));
+        out.push_back(')');
     }
-    if (const auto* c = std::get_if<Color>(&val)) {
-        char buf[64];
-        std::snprintf(buf, sizeof(buf), "rgba(%.2f,%.2f,%.2f,%.2f)", c->r, c->g, c->b, c->a);
-        return std::string(buf);
-    }
-    return {};
+    return out;
 }
 
 f32 bindingValueToFloat(const BindingValue& val, f32 fallback) noexcept {
@@ -47,35 +126,91 @@ bool bindingValueToBool(const BindingValue& val, bool fallback) noexcept {
     return fallback;
 }
 
-void DataContext::setValue(std::string_view key, BindingValue value) {
-    if (BindingValue* existing = values_.find(key)) {
-        if (*existing == value) {
-            return;
-        }
-        *existing = std::move(value);
-    } else {
-        values_.insert(std::string(key), std::move(value));
+u32 DataContext::slotFor(std::string_view key) {
+    if (const u32* idx = keyIndex_.find(key)) {
+        return *idx;
     }
-    dirtyKeys_.emplace_back(key);
+    const u32 idx = static_cast<u32>(slots_.size());
+    slots_.push_back(KeySlot{std::string(key), BindingValue{}, false, false, {}});
+    keyIndex_.insert(std::string(key), idx);
+    return idx;
 }
 
-const BindingValue* DataContext::getValue(std::string_view key) const noexcept { return values_.find(key); }
+void DataContext::setValue(std::string_view key, BindingValue value) {
+    KeySlot& slot = slots_[slotFor(key)];
+    if (slot.hasValue && slot.value == value) {
+        return;
+    }
+    slot.value = std::move(value);
+    slot.hasValue = true;
+    if (!slot.dirty) { // dedupe: a key changed N times per frame is applied once
+        slot.dirty = true;
+        dirtySlots_.push_back(static_cast<u32>(&slot - slots_.data()));
+    }
+}
+
+const BindingValue* DataContext::getValue(std::string_view key) const noexcept {
+    if (const u32* idx = keyIndex_.find(key)) {
+        const KeySlot& slot = slots_[*idx];
+        return slot.hasValue ? &slot.value : nullptr;
+    }
+    return nullptr;
+}
 
 void DataContext::bind(WidgetBinding binding) {
-    dirtyKeys_.push_back(binding.sourceKey);
+    const u32 slot = slotFor(binding.sourceKey);
+    const u32 index = static_cast<u32>(bindings_.size());
     bindings_.push_back(std::move(binding));
+    bindingSlot_.push_back(slot);
+    slots_[slot].bindings.push_back(index);
+    newBindings_.push_back(index);
+}
+
+void DataContext::rebuildBindingIndex() {
+    for (KeySlot& slot : slots_) {
+        slot.bindings.clear();
+    }
+    bindingSlot_.resize(bindings_.size());
+    for (usize i = 0; i < bindings_.size(); ++i) {
+        const u32 slot = slotFor(bindings_[i].sourceKey);
+        bindingSlot_[i] = slot;
+        slots_[slot].bindings.push_back(static_cast<u32>(i));
+    }
+    // Indices of not-yet-applied bindings are stale after compaction: callers convert them into dirty keys first.
+    newBindings_.clear();
+}
+
+void DataContext::compactBindings(const std::function<bool(const WidgetBinding&)>& shouldRemove) {
+    // Not-yet-applied bindings that survive keep their first application: their indices become stale after the
+    // compaction, so their keys are marked dirty instead (re-applying the other bindings of a key is idempotent).
+    for (u32 b : newBindings_) {
+        if (b < bindings_.size() && !shouldRemove(bindings_[b])) {
+            KeySlot& slot = slots_[bindingSlot_[b]];
+            if (!slot.dirty) {
+                slot.dirty = true;
+                dirtySlots_.push_back(bindingSlot_[b]);
+            }
+        }
+    }
+    bindings_.erase(std::remove_if(bindings_.begin(), bindings_.end(), shouldRemove), bindings_.end());
+    rebuildBindingIndex();
 }
 
 void DataContext::unbindWidget(WidgetId widget) {
-    bindings_.erase(std::remove_if(bindings_.begin(), bindings_.end(),
-                                   [widget](const WidgetBinding& b) { return b.widget == widget; }),
-                    bindings_.end());
+    auto matches = [widget](const WidgetBinding& b) { return b.widget == widget; };
+    if (std::any_of(bindings_.begin(), bindings_.end(), matches)) {
+        compactBindings(matches);
+    }
 }
 
-void DataContext::applySingle(WidgetTree& tree, const WidgetBinding& b, const BindingValue& val) const {
+void DataContext::purgeBindings(const WidgetTree& tree) {
+    compactBindings([&tree](const WidgetBinding& b) { return !tree.isAlive(b.widget); });
+}
+
+bool DataContext::applySingle(WidgetTree& tree, const WidgetBinding& b, const BindingValue& val) const {
     WidgetNode* n = tree.get(b.widget);
     if (!n) {
-        return;
+        return false;
     }
     switch (b.target) {
     case WidgetBindTarget::Text: {
@@ -155,32 +290,51 @@ void DataContext::applySingle(WidgetTree& tree, const WidgetBinding& b, const Bi
         break;
     }
     }
+    return true;
 }
 
 u32 DataContext::applyBindings(WidgetTree& tree, bool forceAll) {
-    u32 count = 0;
+    CYV_TRACE_SCOPE("CyVitryx.DataContext.applyBindings");
+    // Collect affected binding indices: O(dirty keys + their bindings), no string comparisons.
+    scratch_.clear();
     if (forceAll) {
-        for (const auto& b : bindings_) {
-            if (const BindingValue* v = getValue(b.sourceKey)) {
-                applySingle(tree, b, *v);
-                ++count;
-            }
+        scratch_.resize(bindings_.size());
+        for (usize i = 0; i < bindings_.size(); ++i) {
+            scratch_[i] = static_cast<u32>(i);
         }
-        dirtyKeys_.clear();
-        return count;
+    } else {
+        for (u32 slotIdx : dirtySlots_) {
+            const KeySlot& slot = slots_[slotIdx];
+            scratch_.insert(scratch_.end(), slot.bindings.begin(), slot.bindings.end());
+        }
+        scratch_.insert(scratch_.end(), newBindings_.begin(), newBindings_.end());
+        // Deterministic registration order, each binding at most once.
+        std::sort(scratch_.begin(), scratch_.end());
+        scratch_.erase(std::unique(scratch_.begin(), scratch_.end()), scratch_.end());
     }
-    if (dirtyKeys_.empty()) {
-        return 0;
+    for (u32 slotIdx : dirtySlots_) {
+        slots_[slotIdx].dirty = false;
     }
-    for (const auto& b : bindings_) {
-        const bool isDirty = std::find(dirtyKeys_.begin(), dirtyKeys_.end(), b.sourceKey) != dirtyKeys_.end();
-        if (!isDirty) continue;
-        if (const BindingValue* v = getValue(b.sourceKey)) {
-            applySingle(tree, b, *v);
+    dirtySlots_.clear();
+    newBindings_.clear();
+
+    u32 count = 0;
+    bool sawDeadWidget = false;
+    for (u32 bi : scratch_) {
+        const KeySlot& slot = slots_[bindingSlot_[bi]];
+        if (!slot.hasValue) {
+            continue;
+        }
+        if (applySingle(tree, bindings_[bi], slot.value)) {
             ++count;
+        } else {
+            sawDeadWidget = true;
         }
     }
-    dirtyKeys_.clear();
+    // Bindings to destroyed widgets would otherwise accumulate forever.
+    if (sawDeadWidget) {
+        purgeBindings(tree);
+    }
     return count;
 }
 

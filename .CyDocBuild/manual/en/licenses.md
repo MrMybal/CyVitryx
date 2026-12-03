@@ -4,7 +4,7 @@ title: Licenses and distribution
 description: Retain the application license and the notices for each selected component.
 section: Reference
 order: 110
-revision: 1
+revision: 2
 previous: troubleshooting
 next:
 ---
@@ -23,6 +23,7 @@ CyVitryx is licensed under the [MIT License](assets/licenses/CyVitryx.LICENSE.tx
 | volk, vulkan-sdk-1.4.350.0 | [MIT](assets/licenses/volk.LICENSE.md) | Vendored loader for optional VulkanRunner. |
 | Vulkan-Headers, vulkan-sdk-1.4.350.0 | [Apache-2.0 OR MIT](assets/licenses/vulkan-headers.LICENSE.md) | Vendored declarations for optional VulkanRunner. |
 | Cyveyl | [MIT](assets/licenses/cyveyl.LICENSE.txt) | Optional installed renderer integration. |
+| CyInsightLib 0.1.0 | [MIT](assets/licenses/cyinsightlib.LICENSE.txt) | Optional tracing runtime shared with the host application. |
 | CyDoc 0.2.0 | [MIT](assets/licenses/CyDoc.LICENSE.txt) | Manual generator and bundled documentation reader. |
 
 The source distribution's `third_party/manifest.json` identifies the vendored C/C++ source files and their hashes. The table is an index; retain each component's full terms and any additional notices supplied with your selected build. Documentation tooling is separate from the C++ runtime.

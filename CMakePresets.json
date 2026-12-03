@@ -7,20 +7,30 @@
   },
   "configurePresets": [
     {
-      "name": "windows-x64-release",
-      "displayName": "Windows x64 Release (MSVC)",
+      "name": "windows-base",
+      "hidden": true,
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
-      "binaryDir": "${sourceDir}/build/windows-x64-release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
       "cacheVariables": {
         "CYVITRYX_BUILD_TESTS": "ON",
         "CYVITRYX_BUILD_EXAMPLES": "ON"
       }
     },
     {
+      "name": "windows-x64-release",
+      "displayName": "Windows x64 Release (MSVC)",
+      "inherits": "windows-base",
+      "binaryDir": "${sourceDir}/build/windows-x64-release"
+    },
+    {
       "name": "windows-x64-gpu",
       "displayName": "Windows x64 Release + GPU Tests",
-      "inherits": "windows-x64-release",
+      "inherits": "windows-base",
       "binaryDir": "${sourceDir}/build/windows-x64-gpu",
       "cacheVariables": {
         "CYVITRYX_BUILD_GPU_TESTS": "ON",
@@ -28,12 +38,32 @@
       }
     },
     {
+      "name": "windows-x64-trace",
+      "displayName": "Windows x64 Release + CyInsightLib",
+      "inherits": "windows-base",
+      "binaryDir": "${sourceDir}/build/windows-x64-release-trace",
+      "cacheVariables": {
+        "CYVITRYX_TRACE": "ON",
+        "CYVITRYX_BUILD_MEASUREMENTS": "ON"
+      }
+    },
+    {
       "name": "windows-x64-asan",
       "displayName": "Windows x64 ASan (MSVC)",
-      "inherits": "windows-x64-release",
+      "inherits": "windows-base",
       "binaryDir": "${sourceDir}/build/windows-x64-asan",
       "cacheVariables": {
         "CYVITRYX_SANITIZE_ADDRESS": "ON"
+      }
+    },
+    {
+      "name": "windows-x64-cyveyl",
+      "displayName": "Windows x64 Release + CyveylExtension (experimental)",
+      "inherits": "windows-base",
+      "binaryDir": "${sourceDir}/build/windows-x64-cyveyl",
+      "cacheVariables": {
+        "CYVITRYX_ENABLE_CYVEYL": "ON",
+        "CYVITRYX_BUILD_MEASUREMENTS": "ON"
       }
     },
     {
@@ -50,14 +80,39 @@
   ],
   "buildPresets": [
     {
+      "name": "windows-build-base",
+      "hidden": true,
+      "configuration": "Release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
       "name": "windows-x64-release",
-      "configurePreset": "windows-x64-release",
-      "configuration": "Release"
+      "inherits": "windows-build-base",
+      "configurePreset": "windows-x64-release"
     },
     {
       "name": "windows-x64-gpu",
-      "configurePreset": "windows-x64-gpu",
-      "configuration": "Release"
+      "inherits": "windows-build-base",
+      "configurePreset": "windows-x64-gpu"
+    },
+    {
+      "name": "windows-x64-trace",
+      "inherits": "windows-build-base",
+      "configurePreset": "windows-x64-trace"
+    },
+    {
+      "name": "windows-x64-asan",
+      "inherits": "windows-build-base",
+      "configurePreset": "windows-x64-asan"
+    },
+    {
+      "name": "windows-x64-cyveyl",
+      "inherits": "windows-build-base",
+      "configurePreset": "windows-x64-cyveyl"
     },
     {
       "name": "portable-release",
@@ -66,20 +121,52 @@
   ],
   "testPresets": [
     {
-      "name": "windows-x64-release",
-      "configurePreset": "windows-x64-release",
-      "configuration": "Release",
+      "name": "test-base",
+      "hidden": true,
       "output": {
         "outputOnFailure": true
       }
     },
     {
-      "name": "windows-x64-gpu",
-      "configurePreset": "windows-x64-gpu",
+      "name": "windows-test-base",
+      "hidden": true,
+      "inherits": "test-base",
       "configuration": "Release",
-      "output": {
-        "outputOnFailure": true
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
       }
+    },
+    {
+      "name": "windows-x64-release",
+      "inherits": "windows-test-base",
+      "configurePreset": "windows-x64-release"
+    },
+    {
+      "name": "windows-x64-gpu",
+      "inherits": "windows-test-base",
+      "configurePreset": "windows-x64-gpu"
+    },
+    {
+      "name": "windows-x64-trace",
+      "inherits": "windows-test-base",
+      "configurePreset": "windows-x64-trace"
+    },
+    {
+      "name": "windows-x64-asan",
+      "inherits": "windows-test-base",
+      "configurePreset": "windows-x64-asan"
+    },
+    {
+      "name": "windows-x64-cyveyl",
+      "inherits": "windows-test-base",
+      "configurePreset": "windows-x64-cyveyl"
+    },
+    {
+      "name": "portable-release",
+      "inherits": "test-base",
+      "configurePreset": "portable-release"
     }
   ]
 }

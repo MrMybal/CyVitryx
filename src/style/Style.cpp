@@ -123,14 +123,16 @@ f32 Theme::metricToken(Name key, f32 fallback) const noexcept {
 
 Theme Theme::createDefaultDark() {
     Theme t("CyngineDark");
-    const Color surface{0.05f, 0.07f, 0.10f, 0.92f};
-    const Color surfaceElevated{0.09f, 0.12f, 0.17f, 0.96f};
-    const Color accent{0.08f, 0.62f, 0.95f, 1.0f};
-    const Color accentHover{0.18f, 0.74f, 1.0f, 1.0f};
-    const Color accentPress{0.04f, 0.45f, 0.75f, 1.0f};
-    const Color border{0.22f, 0.30f, 0.40f, 0.85f};
-    const Color textPrimary{0.93f, 0.96f, 0.99f, 1.0f};
-    const Color textMuted{0.55f, 0.62f, 0.70f, 1.0f};
+    // The palette is authored in sRGB (as designers pick it); Color holds linear light and the renderer encodes
+    // its output back to sRGB, so decode here to keep the intended on-screen colors.
+    const Color surface = Color::fromSrgb(0.05f, 0.07f, 0.10f, 0.92f);
+    const Color surfaceElevated = Color::fromSrgb(0.09f, 0.12f, 0.17f, 0.96f);
+    const Color accent = Color::fromSrgb(0.08f, 0.62f, 0.95f, 1.0f);
+    const Color accentHover = Color::fromSrgb(0.18f, 0.74f, 1.0f, 1.0f);
+    const Color accentPress = Color::fromSrgb(0.04f, 0.45f, 0.75f, 1.0f);
+    const Color border = Color::fromSrgb(0.22f, 0.30f, 0.40f, 0.85f);
+    const Color textPrimary = Color::fromSrgb(0.93f, 0.96f, 0.99f, 1.0f);
+    const Color textMuted = Color::fromSrgb(0.55f, 0.62f, 0.70f, 1.0f);
 
     t.setColorToken(Name("surface"), surface);
     t.setColorToken(Name("surfaceElevated"), surfaceElevated);
@@ -162,7 +164,7 @@ Theme Theme::createDefaultDark() {
         {UiStateFlags::Hovered, StyleProps{}.setBackground(accentHover).setBorder(1.5f, Color::white())});
     buttonRule.stateOverrides.push_back({UiStateFlags::Pressed, StyleProps{}.setBackground(accentPress)});
     buttonRule.stateOverrides.push_back(
-        {UiStateFlags::Focused, StyleProps{}.setBorder(2.0f, Color{1.0f, 0.85f, 0.25f, 1.0f})});
+        {UiStateFlags::Focused, StyleProps{}.setBorder(2.0f, Color::fromSrgb(1.0f, 0.85f, 0.25f, 1.0f))});
     buttonRule.stateOverrides.push_back({UiStateFlags::Disabled, StyleProps{}.setOpacity(0.45f).setTextColor(textMuted)});
     t.styleSheet().addRule(std::move(buttonRule));
 

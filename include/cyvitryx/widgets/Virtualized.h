@@ -13,6 +13,18 @@ namespace cyvitryx {
 using VirtualItemCreateFn = std::function<WidgetId(WidgetTree& tree, WidgetId container)>;
 using VirtualItemBindFn = std::function<void(WidgetTree& tree, WidgetId itemWidget, usize itemIndex)>;
 
+// Controller contract (VirtualList / VirtualGrid):
+// - sync() switches the container to Canvas layout and positions the pooled items relative to the viewport
+//   (scroll already applied, offsets computed in double precision so >1M items stay pixel-exact). Call it
+//   after changing scrollOffset / item count and before LayoutEngine::layout; the engine does not re-apply
+//   scrollOffset to controller-driven containers.
+// - Every item whose binding, geometry or visibility changes is marked dirty (Style/Layout/Visual), so the
+//   item's own children are re-laid out and redrawn. Hidden items get Collapsed in both inline and resolved
+//   style (they are neither drawn, hit-tested, focusable nor drop targets).
+// - Pool slots whose widget was destroyed (e.g. clearChildren on the container) or moved out of the container
+//   are purged and recreated on demand.
+// - The index -> pooled widget mapping is O(1) (widgetForIndex); a sync costs O(pool) = O(visible items).
+
 // Non-allocating C-style binder alternative for strict 0-alloc steady-state frames.
 struct VirtualBinderRaw {
     void (*bind)(WidgetTree& tree, WidgetId itemWidget, usize itemIndex, void* user) = nullptr;
@@ -43,6 +55,8 @@ public:
     [[nodiscard]] usize poolWidgetCount() const noexcept { return pool_.size(); }
     [[nodiscard]] usize firstVisibleIndex() const noexcept { return firstVisible_; }
     [[nodiscard]] usize lastVisibleIndex() const noexcept { return lastVisible_; }
+    // Pooled widget currently bound to `itemIndex`, or invalid when the item is outside the visible window. O(1).
+    [[nodiscard]] WidgetId widgetForIndex(usize itemIndex) const noexcept;
 
 private:
     struct PoolSlot {
@@ -63,6 +77,8 @@ private:
     bool forceRebind_ = true;
 
     std::vector<PoolSlot> pool_;
+    std::vector<u32> indexToSlot_; // [lastVisible_ - firstVisible_) -> pool slot
+    std::vector<u32> freeSlots_;
     VirtualItemCreateFn createFn_;
     VirtualItemBindFn bindFn_;
     VirtualBinderRaw rawBinder_{};
@@ -90,6 +106,8 @@ public:
     [[nodiscard]] usize poolWidgetCount() const noexcept { return pool_.size(); }
     [[nodiscard]] usize firstVisibleIndex() const noexcept { return firstVisible_; }
     [[nodiscard]] usize lastVisibleIndex() const noexcept { return lastVisible_; }
+    // Pooled widget currently bound to `itemIndex`, or invalid when the item is outside the visible window. O(1).
+    [[nodiscard]] WidgetId widgetForIndex(usize itemIndex) const noexcept;
 
 private:
     struct PoolSlot {
@@ -113,6 +131,8 @@ private:
     bool forceRebind_ = true;
 
     std::vector<PoolSlot> pool_;
+    std::vector<u32> indexToSlot_; // [lastVisible_ - firstVisible_) -> pool slot
+    std::vector<u32> freeSlots_;
     VirtualItemCreateFn createFn_;
     VirtualItemBindFn bindFn_;
     VirtualBinderRaw rawBinder_{};

@@ -24,7 +24,7 @@ CyVitryx 0.1.0 fournit les widgets, la mise en page et les interactions d’une 
 {"type":"flow","title":"Image de l’interface","description":"L’hôte fournit les entrées, fait avancer l’UI et affiche la liste de dessin obtenue.","nodes":[{"id":"host","label":"Entrées de l’hôte","x":0,"y":0},{"id":"context","label":"Mise à jour UiContext","x":220,"y":0},{"id":"list","label":"UiDrawList","x":440,"y":0},{"id":"renderer","label":"Rendu de l’hôte","x":660,"y":0}],"edges":[{"from":"host","to":"context"},{"from":"context","to":"list"},{"from":"list","to":"renderer"}]}
 ```
 
-`CyVitryx::Core` dépend de CySokl et de CySkalyr. Il calcule la mise en page, route les entrées et produit des données de dessin indépendantes de l’API graphique. Les shaders Slang et l’exécuteur de tests Vulkan optionnel sont des composants séparés. L’extension Cyveyl optionnelle déclare actuellement les passes du graphe de rendu ; l’exécution complète des commandes UI dans ces passes reste à implémenter.
+`CyVitryx::Core` dépend de CySokl et de CySkalyr. Il calcule la mise en page, route les entrées et produit des données de dessin indépendantes de l’API graphique. Les shaders Slang et l’exécuteur de tests Vulkan optionnel sont des composants séparés. L’extension Cyveyl optionnelle et expérimentale enregistre les chemins de shaders mais n’ajoute encore aucune passe au graphe de rendu.
 
 ## Utiliser ce manuel {#reading}
 

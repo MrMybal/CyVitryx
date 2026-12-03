@@ -34,6 +34,9 @@ struct AccessibilitySettings {
     f32 textScale = 1.0f;
 };
 
+// A callback may call UiContext::setCallbacks() (or destroy widgets) while it runs: the replacement is deferred
+// until the outermost running callback returns, so the std::function being executed is never destroyed.
+// A single-line TextInput reports Enter through onClick (submit); a multiline one inserts a new line.
 struct UiContextCallbacks {
     std::function<void(WidgetId)> onClick;
     std::function<void(WidgetId, f32)> onValueChanged;
@@ -48,6 +51,8 @@ public:
     void setDisplayMetrics(const DisplayMetrics& metrics) noexcept { metrics_ = metrics; }
     [[nodiscard]] const DisplayMetrics& displayMetrics() const noexcept { return metrics_; }
 
+    // reducedMotion: animations jump to their end state (timelines, springs, state transitions, focus ring) and
+    // looping timelines are frozen instead of being advanced.
     void setAccessibility(const AccessibilitySettings& settings) noexcept { accessibility_ = settings; }
     [[nodiscard]] const AccessibilitySettings& accessibility() const noexcept { return accessibility_; }
 
@@ -57,7 +62,7 @@ public:
     }
     void setPromptProvider(const IPromptProvider* provider) noexcept { promptProvider_ = provider; }
     void setFontAtlas(const FontAtlas* atlas) noexcept { fontAtlas_ = atlas; }
-    void setCallbacks(UiContextCallbacks callbacks) { callbacks_ = std::move(callbacks); }
+    void setCallbacks(UiContextCallbacks callbacks);
 
     // Subsystems access
     [[nodiscard]] WidgetTree& tree() noexcept { return tree_; }
@@ -85,18 +90,36 @@ public:
     bool pushInput(const UiInputEvent& ev);
 
     // Advances all animations (timelines, springs, state transitions, focus ring) with 0 heap allocations.
+    // `dt` is sanitized: non-finite or negative values count as 0, larger values are clamped to maxDeltaTime().
     void tickAnimations(f32 dt) noexcept;
 
     // Full per-frame update: tickAnimations + reactive MVVM bindings + style cascade + incremental layout.
-    // Zero heap allocations per frame in steady state!
+    // Zero heap allocations per frame in steady state! `dt` is sanitized like tickAnimations().
     void update(f32 dt);
+
+    // Upper bound applied to every frame delta (default 0.25 s, e.g. after a breakpoint or a hitch).
+    void setMaxDeltaTime(f32 maxDt) noexcept;
+    [[nodiscard]] f32 maxDeltaTime() const noexcept { return maxDt_; }
+    [[nodiscard]] f32 sanitizeDeltaTime(f32 dt) const noexcept;
+    // Total time accumulated by update() (f64: no precision loss over long sessions). Shaders receive it
+    // wrapped to kShaderTimeWrapSec to keep f32 precision.
+    [[nodiscard]] f64 elapsedTime() const noexcept { return elapsedTime_; }
+    [[nodiscard]] f32 lastDeltaTime() const noexcept { return lastDt_; }
+    static constexpr f64 kShaderTimeWrapSec = 3600.0;
 
     // Emits the API-agnostic batched UiDrawList (zero heap allocations in steady state).
     void buildDrawList(UiDrawList& outList);
 
 private:
-    void updateHoveredWidget(WidgetId nextHover) noexcept;
+    void updateHoveredWidget(WidgetId nextHover);
     void emitSound(Name cue, WidgetId source) const noexcept;
+    // Shared activation path (pointer click, Enter/Space, gamepad Accept): click sound, Toggle flip,
+    // Dropdown open/close, onClick. Returns false for an invalid or disabled widget.
+    bool activateWidget(WidgetId id);
+    bool handleTextInputKey(WidgetId id, const UiInputEvent& ev);
+    void notifyTextChanged(WidgetId id);
+    template <typename Fn, typename... Args>
+    void invokeCallback(Fn UiContextCallbacks::*member, Args&&... args);
 
     WidgetTree tree_;
     Theme theme_;
@@ -117,6 +140,9 @@ private:
     DisplayMetrics metrics_{};
     AccessibilitySettings accessibility_{};
     UiContextCallbacks callbacks_{};
+    UiContextCallbacks pendingCallbacks_{}; // setCallbacks() issued from inside a callback
+    u32 callbackDepth_ = 0;
+    bool hasPendingCallbacks_ = false;
 
     IUiSoundSink* soundSink_ = nullptr;
     const IPromptProvider* promptProvider_ = nullptr;
@@ -125,8 +151,9 @@ private:
     UiInputDevice activeDevice_ = UiInputDevice::KeyboardMouse;
     WidgetId hoveredWidget_{};
     WidgetId pressedWidget_{};
-    f32 elapsedTime_ = 0.0f;
+    f64 elapsedTime_ = 0.0;
     f32 lastDt_ = 0.0f;
+    f32 maxDt_ = 0.25f;
     u32 frameIndex_ = 0;
 };
 

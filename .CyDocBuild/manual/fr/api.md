@@ -5,8 +5,8 @@ description: Retrouvez les cibles installées, les en-têtes publics et les cont
 section: Référence
 kind: api
 order: 90
-sourceRevision: 1
-previous: rendering
+sourceRevision: 2
+previous: tracing
 next: troubleshooting
 ---
 
@@ -17,7 +17,7 @@ next: troubleshooting
 | `CyVitryx::Core` | UI retenue, texte, animations, documents, entrées et construction des listes de dessin. Sans dépendance Vulkan. |
 | `CyVitryx::GpuShaders` | Core et chemins d’intégration de la bibliothèque de shaders Slang. |
 | `CyVitryx::CyVitryx` | Cible pratique regroupant Core et GpuShaders. |
-| `CyVitryx::VulkanRunner` | Support de tests Vulkan hors écran optionnel, compilé avec les tests GPU. |
+| `CyVitryx::VulkanRunner` | Outil de test Vulkan hors écran de l’arborescence de compilation, compilé avec les tests GPU ; ni installé ni exporté. |
 | `CyVitryx::CyveylExtension` | Intégration optionnelle au graphe Cyveyl, avec son [périmètre d’exécution actuel](doc:rendering#cyveyl). |
 
 ## Points d’entrée d’exécution {#runtime}

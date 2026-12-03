@@ -46,6 +46,9 @@ void setSliderFromNormalized(WidgetTree& tree, WidgetId id, f32 t01) noexcept;
 void setProgress(WidgetTree& tree, WidgetId id, f32 ratio01) noexcept;
 
 // TextInput editing & IME composition
+// Cursor / selection are byte offsets kept on UTF-8 boundaries and re-clamped by every edit function, so text
+// replaced through setText (or directly in the payload) can never leave them out of range.
+// payload.maxLength (0 = unlimited) counts codepoints, and insertion never truncates inside a UTF-8 sequence.
 void textInputInsertUtf8(WidgetTree& tree, WidgetId id, std::string_view utf8);
 void textInputBackspace(WidgetTree& tree, WidgetId id);
 void textInputDelete(WidgetTree& tree, WidgetId id);

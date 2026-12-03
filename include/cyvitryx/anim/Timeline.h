@@ -80,6 +80,14 @@ struct TimelineEvent {
     f32 pitch = 1.0f;
 };
 
+// Playback model:
+// - `durationSec` must be finite and > 0; otherwise a playing timeline applies its end state on the
+//   next tick (last keyframe of every track, events at t <= 0) and stops.
+// - `playbackSpeed` may be negative: the timeline then plays from `durationSec` towards 0 (addTimeline()
+//   moves a backwards timeline left at currentTime 0 to durationSec; stop() and play(id, true) rewind there). Looping and
+//   pingPong are symmetric for both signs. Non-looping pingPong performs one round trip and stops where
+//   it started.
+// - `reverseDir` is true while a pingPong timeline travels back towards its start (after a bounce).
 struct UiTimeline {
     std::string name;
     f32 durationSec = 1.0f;
@@ -89,22 +97,36 @@ struct UiTimeline {
     bool pingPong = false;
     bool playing = false;
     bool reverseDir = false;
+    // Set when keyframes/events may have been edited (UiTimelinePlayer::get() mutable / markModified()).
+    // The player re-sorts tracks and events before the next evaluation.
+    bool needsSort = false;
 
     std::vector<TimelineTrack> tracks;
     std::vector<TimelineEvent> events;
 
+    // Stable sort by time: keyframes / events sharing a timestamp keep their insertion order.
     void sortKeyframesAndEvents();
 };
 
 using TimelineEventCallback = void (*)(const TimelineEvent& ev, void* user);
 
+// Timeline events (sound cues + event callback) are queued while timelines advance and dispatched
+// after the update loop: callbacks may freely add / remove / play / stop timelines or destroy widgets.
+// A nested tick() issued from an event callback is ignored.
 class UiTimelinePlayer {
 public:
+    UiTimelinePlayer() { pendingEvents_.reserve(16); }
+
     TimelineId addTimeline(UiTimeline timeline);
     bool removeTimeline(TimelineId id) noexcept;
+    // Mutable access flags the timeline for re-sorting (keyframes / events may be edited through it).
+    // The pointer is invalidated by addTimeline() / removeTimeline(): keep the TimelineId instead.
     [[nodiscard]] UiTimeline* get(TimelineId id) noexcept;
     [[nodiscard]] const UiTimeline* get(TimelineId id) const noexcept;
+    // Re-sorts keyframes and events immediately after an edit.
+    void markModified(TimelineId id) noexcept;
 
+    // resetToStart rewinds to 0 (or to durationSec when playbackSpeed < 0). stop() pauses and rewinds the same way.
     void play(TimelineId id, bool resetToStart = false) noexcept;
     void pause(TimelineId id) noexcept;
     void stop(TimelineId id) noexcept;
@@ -117,19 +139,32 @@ public:
     }
 
     // Advances all playing timelines and applies evaluated tracks directly into `tree`.
-    // Zero heap allocations per frame!
+    // `dt` must be finite and > 0 (other values are ignored). Large steps wrap with fmod; each event is
+    // dispatched at most a bounded number of times per tick. Zero heap allocations in steady state.
     void tick(f32 dt, WidgetTree& tree) noexcept;
+
+    // Jumps every playing timeline to its end state (or, for looping timelines, pauses them in place).
+    // Used by reduced-motion accessibility mode.
+    void finishAll(WidgetTree& tree) noexcept;
 
     [[nodiscard]] usize activeTimelineCount() const noexcept;
 
+    // Maximum number of complete cycles whose events are dispatched during a single tick.
+    static constexpr u32 kMaxEventCyclesPerTick = 2;
+
 private:
     void applyTrack(const TimelineTrack& track, f32 timeSec, WidgetTree& tree) const noexcept;
-    void dispatchEventsInRange(const UiTimeline& tl, f32 prevTime, f32 nextTime, bool forward) const noexcept;
+    void queueEventsInRange(const UiTimeline& tl, f32 fromTime, f32 toTime, bool forward,
+                            bool includeFrom);
+    f32 advance(UiTimeline& tl, f32 distance);
+    void flushPendingEvents() noexcept;
 
     cysokl::SlotMap<TimelineId, UiTimeline> timelines_;
+    std::vector<TimelineEvent> pendingEvents_;
     IUiSoundSink* soundSink_ = nullptr;
     TimelineEventCallback eventCb_ = nullptr;
     void* eventUser_ = nullptr;
+    bool ticking_ = false;
 };
 
 } // namespace cyvitryx

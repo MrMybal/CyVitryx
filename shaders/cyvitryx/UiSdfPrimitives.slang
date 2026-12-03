@@ -27,13 +27,19 @@ public float sdSegment(float2 p, float2 a, float2 b) {
     return length(pa - ba * h);
 }
 
-// Analytical SDF for an angular arc / radial gauge ring.
+// Analytical SDF for an angular arc / radial gauge ring. A negative span (endAngle < startAngle) is a
+// counter-clockwise arc and is drawn like the equivalent clockwise arc.
 public float sdRadialGauge(float2 p, float outerRadius, float thickness, float startAngle, float endAngle) {
     float r = length(p);
     float innerRadius = max(0.0, outerRadius - thickness);
     float ringDist = max(r - outerRadius, innerRadius - r);
 
     float span = endAngle - startAngle;
+    if (span < 0.0) {
+        startAngle = endAngle;
+        span = -span;
+        endAngle = startAngle + span;
+    }
     if (span >= 6.28318) {
         return ringDist;
     }
@@ -58,7 +64,7 @@ public float sdRadialGauge(float2 p, float outerRadius, float thickness, float s
     return min(length(p - capA), length(p - capB)) - capR;
 }
 
-// Approximated cubic Bezier curve SDF using 12 uniform segments.
+// Approximated cubic Bezier curve SDF using 12 uniform segments. All points share one (isotropic) space.
 public float sdCubicBezier(float2 p, float2 p0, float2 p1, float2 p2, float2 p3) {
     float minD = 1e9;
     float2 prev = p0;
@@ -72,29 +78,60 @@ public float sdCubicBezier(float2 p, float2 p0, float2 p1, float2 p2, float2 p3)
     return minD;
 }
 
-// Evaluates local point relative to widget rect with optional inverse 2D affine transform.
-public float2 uiToLocalPoint(GpuUiPrimitive prim, float2 pixelPos) {
-    float2 origin = prim.rect.xy;
-    float2 size = prim.rect.zw;
-    float2 pivotPx = origin + size * prim.transform1.xy;
-    float2 q = pixelPos - pivotPx - prim.transform1.zw;
-    float det = prim.transform0.x * prim.transform0.w - prim.transform0.y * prim.transform0.z;
-    if (abs(det) > 1e-6) {
-        float invDet = 1.0 / det;
-        float2 invQ = float2(
-             prim.transform0.w * q.x - prim.transform0.y * q.y,
-            -prim.transform0.z * q.x + prim.transform0.x * q.y
-        ) * invDet;
-        return invQ + pivotPx - (origin + size * 0.5);
+// ---------------------------------------------------------------------------
+// World transform helpers. GpuUiPrimitive::transform0/1 map a LAYOUT point p to the screen:
+// screen = M * p + t. Shapes are evaluated in layout space, distances converted to screen pixels.
+// ---------------------------------------------------------------------------
+public float2 uiInverseAffine(float4 m, float2 t, float2 screenPos) {
+    float det = m.x * m.w - m.y * m.z;
+    if (abs(det) <= 1e-8) {
+        // Degenerate (zero scale, e.g. an animated scale-0 widget): nothing is visible. A value-initialized
+        // hand-built primitive / clip (all-zero matrix, empty bounds) is normalized to identity on the CPU
+        // by cyvitryx::normalizeHandBuiltEntries() before it reaches this shader.
+        return float2(1e9, 1e9);
     }
-    return pixelPos - (origin + size * 0.5);
+    float2 q = screenPos - t;
+    return float2(m.w * q.x - m.y * q.y, -m.z * q.x + m.x * q.y) / det;
 }
 
-// Evaluates fill + border + soft shadow for SDF primitives (RoundedRect, Circle, RadialGauge, Bezier).
-public float4 evalSdfPrimitive(GpuUiPrimitive prim, float2 pixelPos, out float outSdfDist) {
+// Screen pixels per layout pixel (geometric mean of the axis scales) used to scale SDF distances for AA.
+public float uiAffinePixelScale(float4 m) {
+    return max(sqrt(abs(m.x * m.w - m.y * m.z)), 1e-4);
+}
+
+public float2 uiToLayoutPoint(GpuUiPrimitive prim, float2 pixelPos) {
+    return uiInverseAffine(prim.transform0, prim.transform1.zw, pixelPos);
+}
+
+public float uiPixelScale(GpuUiPrimitive prim) {
+    return uiAffinePixelScale(prim.transform0);
+}
+
+// Layout point relative to the primitive's rect center (in [-halfSize, +halfSize] inside the rect).
+public float2 uiToLocalPoint(GpuUiPrimitive prim, float2 pixelPos) {
+    return uiToLayoutPoint(prim, pixelPos) - (prim.rect.xy + prim.rect.zw * 0.5);
+}
+
+// Corner radii used by the box SDF of a primitive (9-slice stores its slice insets in cornerRadii).
+public float4 uiShapeRadii(GpuUiPrimitive prim) {
+    return (prim.meta0.x == CYV_PRIM_NINE_SLICE) ? float4(0.0, 0.0, 0.0, 0.0) : prim.cornerRadii;
+}
+
+// Coverage terms of an SDF primitive at one pixel; the compositor decides what fills the shape.
+public struct UiShapeCoverage {
+    public float distance;     // signed distance to the shape, screen pixels (< 0 inside)
+    public float fill;         // fill coverage [0, 1]
+    public float border;       // inner border stroke coverage [0, 1]
+    public float4 shadow;      // premultiplied drop shadow color
+};
+
+// Evaluates fill / border / soft shadow coverage for SDF primitives (RoundedRect, Circle, RadialGauge, Bezier,
+// textured quads). `localP` is the layout point relative to the rect center, `pixelScale` = uiPixelScale(prim).
+public UiShapeCoverage evalSdfShape(GpuUiPrimitive prim, float2 localP, float pixelScale) {
     float2 halfSize = prim.rect.zw * 0.5;
-    float2 localP = uiToLocalPoint(prim, pixelPos);
+    float4 radii = uiShapeRadii(prim);
     uint kind = prim.meta0.x;
+    bool premul = (prim.flags0.x & CYV_PRIM_FLAG_PREMULTIPLIED) != 0;
 
     float d = 1e6;
     if (kind == CYV_PRIM_CIRCLE) {
@@ -102,42 +139,56 @@ public float4 evalSdfPrimitive(GpuUiPrimitive prim, float2 pixelPos, out float o
     } else if (kind == CYV_PRIM_RADIAL_GAUGE) {
         d = sdRadialGauge(localP, min(halfSize.x, halfSize.y), prim.params1.y, prim.params1.z, prim.params1.w);
     } else if (kind == CYV_PRIM_BEZIER_CURVE) {
-        float2 uvP = (localP + halfSize) / max(prim.rect.zw, float2(1.0, 1.0));
-        float bd = sdCubicBezier(uvP, prim.uvRect.xy, prim.uvRect.zw, prim.cornerRadii.xy, prim.cornerRadii.zw);
-        d = bd * min(prim.rect.z, prim.rect.w) - max(prim.params0.x, 2.0) * 0.5;
+        // Control points are normalized to the rect: bring them to (isotropic) layout pixels first.
+        float2 size = prim.rect.zw;
+        float2 c0 = (prim.uvRect.xy - 0.5) * size;
+        float2 c1 = (prim.uvRect.zw - 0.5) * size;
+        float2 c2 = (prim.cornerRadii.xy - 0.5) * size;
+        float2 c3 = (prim.cornerRadii.zw - 0.5) * size;
+        d = sdCubicBezier(localP, c0, c1, c2, c3) - max(prim.params0.x, 2.0) * 0.5;
     } else {
-        d = sdRoundedBox(localP, halfSize, prim.cornerRadii);
+        d = sdRoundedBox(localP, halfSize, radii);
     }
-    outSdfDist = d;
 
-    float4 result = float4(0.0, 0.0, 0.0, 0.0);
+    UiShapeCoverage cov;
+    cov.distance = d * pixelScale;
+    cov.fill = uiSmoothCoverage(cov.distance, 1.0);
+    cov.border = 0.0;
+    cov.shadow = float4(0.0, 0.0, 0.0, 0.0);
 
-    // 1. Soft drop shadow (outside/underneath)
+    // Soft drop shadow (underneath). Its falloff is part of the shape, so it scales with the transform.
     if ((prim.flags0.x & CYV_PRIM_FLAG_HAS_SHADOW) != 0 && prim.params0.y > 0.01) {
         float2 shadowP = localP - prim.params0.zw;
-        float sd = sdRoundedBox(shadowP, halfSize, prim.cornerRadii);
+        float sd = sdRoundedBox(shadowP, halfSize, radii);
         float shadowAlpha = 1.0 - smoothstep(-prim.params0.y * 0.25, prim.params0.y, sd);
-        float4 shCol = float4(prim.shadowColor.rgb, prim.shadowColor.a * shadowAlpha);
-        result = uiAlphaOver(result, shCol);
+        cov.shadow = uiToPremultiplied(prim.shadowColor, premul) * shadowAlpha;
     }
 
-    // 2. Main fill
-    float fillCov = uiSmoothCoverage(d, 1.0);
-    if (fillCov > 0.0) {
-        float4 fillCol = float4(prim.fillColor.rgb, prim.fillColor.a * fillCov);
-        result = uiAlphaOver(result, fillCol);
-    }
-
-    // 3. Crisp inner border stroke
+    // Crisp inner border stroke
     if ((prim.flags0.x & CYV_PRIM_FLAG_HAS_BORDER) != 0 && prim.params0.x > 0.01) {
-        float bw = prim.params0.x;
-        float innerCov = uiSmoothCoverage(d + bw, 1.0);
-        float borderCov = saturate(fillCov - innerCov);
-        if (borderCov > 0.0) {
-            float4 bCol = float4(prim.borderColor.rgb, prim.borderColor.a * borderCov);
-            result = uiAlphaOver(result, bCol);
-        }
+        float innerCov = uiSmoothCoverage((d + prim.params0.x) * pixelScale, 1.0);
+        cov.border = saturate(cov.fill - innerCov);
     }
+    return cov;
+}
 
+// Composes shadow, an explicit premultiplied fill and the border of a shape (premultiplied result).
+public float4 uiComposeShape(GpuUiPrimitive prim, UiShapeCoverage cov, float4 fillPremul) {
+    bool premul = (prim.flags0.x & CYV_PRIM_FLAG_PREMULTIPLIED) != 0;
+    float4 result = cov.shadow;
+    result = uiOverPremultiplied(result, fillPremul * cov.fill);
+    if (cov.border > 0.0) {
+        result = uiOverPremultiplied(result, uiToPremultiplied(prim.borderColor, premul) * cov.border);
+    }
     return result;
+}
+
+// Convenience evaluator: fill + border + soft shadow with the primitive's own fill color.
+// Returns a STRAIGHT-alpha linear color (kept for shader-library users).
+public float4 evalSdfPrimitive(GpuUiPrimitive prim, float2 pixelPos, out float outSdfDist) {
+    float scale = uiPixelScale(prim);
+    UiShapeCoverage cov = evalSdfShape(prim, uiToLocalPoint(prim, pixelPos), scale);
+    outSdfDist = cov.distance;
+    bool premul = (prim.flags0.x & CYV_PRIM_FLAG_PREMULTIPLIED) != 0;
+    return uiUnpremultiply(uiComposeShape(prim, cov, uiToPremultiplied(prim.fillColor, premul)));
 }

@@ -109,6 +109,8 @@ struct WidgetPayload {
     // Dropdown / TabView items
     std::vector<std::string> options;
     bool dropdownOpen = false;
+    // TabView: page widget of each tab, index-aligned with `options` (invalid id = tab without page).
+    std::vector<WidgetId> tabPages;
 
     // ViewportWidget (3D scene embed target handle / tag)
     u32 viewportTextureSlot = 0;
@@ -146,8 +148,23 @@ struct WidgetNode {
     Rect2f layoutRect{};  // logical pixels, screen space
     Rect2f contentRect{}; // logical pixels, inside padding
     Rect2f clipRect{};    // effective scissor rect
+    // Optional explicit content size (excluding padding). When an axis is > 0 it overrides the measured content.
     Vec2 intrinsicSize{0.0f, 0.0f};
     f32 computedOpacity = 1.0f;
+
+    // Bottom-up measurement cache (border-box natural size, filled lazily by LayoutEngine).
+    // Invalidated by WidgetTree::markDirty(Layout) on the node and all of its ancestors.
+    Vec2 naturalSize{0.0f, 0.0f};
+    bool naturalSizeValid = false;
+
+    // Authored layout values saved while a style rule (e.g. `:hover`) overrides them, so they can be restored
+    // when the override stops applying. Managed by WidgetTree::resolveStyles.
+    Edges styleBasePadding{};
+    Edges styleBaseMargin{};
+    Length styleBaseWidth = Length::autoSize();
+    Length styleBaseHeight = Length::autoSize();
+    u8 styleOverrideMask = 0; // bit0 padding, bit1 margin, bit2 width, bit3 height
+    bool clipFromStyle = false;
 
     // Capabilities / flags
     bool interactive = false;
@@ -185,8 +202,16 @@ public:
     [[nodiscard]] const WidgetNode* get(WidgetId id) const noexcept;
 
     // Stable declarative idKey lookup (for .cyui, EditorApi, Timelines, MVVM).
+    // Duplicate keys are allowed: findByIdKey returns the most recently keyed live widget, and removing or
+    // destroying it falls back to the previous holder instead of dropping the key for everyone.
     Status setIdKey(WidgetId id, std::string_view key);
     [[nodiscard]] WidgetId findByIdKey(std::string_view key) const noexcept;
+
+    // Effective visibility: the widget is alive, its own resolved visibility is Visible and no ancestor is
+    // Collapsed (Collapsed is not stored on descendants, so this walks the ancestor chain: O(depth)).
+    [[nodiscard]] bool isEffectivelyVisible(WidgetId id) const noexcept;
+    // True when the widget is dead, or when it or one of its ancestors is Collapsed.
+    [[nodiscard]] bool isCollapsedInHierarchy(WidgetId id) const noexcept;
 
     // Dirty propagation: marks `id` with `flags` and walks ancestors with Subtree* flags.
     void markDirty(WidgetId id, WidgetDirtyFlags flags) noexcept;
@@ -196,16 +221,25 @@ public:
     void resolveStyles(const StyleSheet& sheet, const UiMaterialLibrary* materials = nullptr) noexcept;
 
     // Pre-order depth-first traversal (no allocations).
+    // Mutation safety: the callback may create or destroy widgets. The SlotMap is contiguous (insert may
+    // reallocate, erase swap-and-pops), so no WidgetNode* is kept across the callback: every node is re-fetched
+    // by handle and children are read by index from the re-fetched parent. The `WidgetNode&` handed to the
+    // callback is only valid until the callback itself mutates the tree. Widgets destroyed during the walk are
+    // skipped; children appended during the walk are visited; removing an earlier sibling may skip one sibling.
     template <typename Fn>
     void traversePreOrder(WidgetId start, Fn&& fn) {
-        WidgetNode* node = get(start);
-        if (!node) {
+        if (WidgetNode* node = get(start)) {
+            fn(*node);
+        } else {
             return;
         }
-        fn(*node);
-        // Iterate by index so callbacks inspecting children remain safe.
-        for (usize i = 0; i < node->children.size(); ++i) {
-            traversePreOrder(node->children[i], fn);
+        for (usize i = 0;; ++i) {
+            const WidgetNode* cur = get(start);
+            if (!cur || i >= cur->children.size()) {
+                break;
+            }
+            const WidgetId child = cur->children[i];
+            traversePreOrder(child, fn);
         }
     }
 
@@ -227,9 +261,10 @@ private:
     void resolveSubtreeStyles(WidgetId id, const StyleSheet& sheet, const UiMaterialLibrary* materials,
                               f32 parentOpacity, bool forceCascade) noexcept;
     void destroySubtreeUnchecked(WidgetId id);
+    void unregisterIdKey(const std::string& key, WidgetId id) noexcept;
 
     cysokl::SlotMap<WidgetId, WidgetNode> nodes_;
-    cysokl::HashMap<Name, WidgetId> idKeyMap_;
+    cysokl::HashMap<Name, std::vector<WidgetId>> idKeyMap_; // key -> holders, most recent last
     WidgetId root_{};
 };
 

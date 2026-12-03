@@ -31,6 +31,8 @@ void setScrollOffset(WidgetTree& tree, WidgetId scrollView, Vec2 offset) noexcep
 void clampScrollOffset(WidgetTree& tree, WidgetId scrollView) noexcept;
 
 // TabView helpers
+// Tabs map to pages through payload.tabPages (index-aligned with payload.options), so extra children of the
+// TabView (header bar, decorations) or tabs added without a page never shift the mapping.
 void addTab(WidgetTree& tree, WidgetId tabView, std::string_view title, WidgetId pageContent);
 void setActiveTab(WidgetTree& tree, WidgetId tabView, i32 tabIndex) noexcept;
 

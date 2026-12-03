@@ -4,7 +4,7 @@ title: Licences et distribution
 description: Conservez la licence de l’application et les notices de chaque composant choisi.
 section: Référence
 order: 110
-sourceRevision: 1
+sourceRevision: 2
 previous: troubleshooting
 next:
 ---
@@ -23,6 +23,7 @@ CyVitryx est sous [licence MIT](assets/licenses/CyVitryx.LICENSE.txt), copyright
 | volk, vulkan-sdk-1.4.350.0 | [MIT](assets/licenses/volk.LICENSE.md) | Chargeur intégré pour VulkanRunner optionnel. |
 | Vulkan-Headers, vulkan-sdk-1.4.350.0 | [Apache-2.0 OR MIT](assets/licenses/vulkan-headers.LICENSE.md) | Déclarations intégrées pour VulkanRunner optionnel. |
 | Cyveyl | [MIT](assets/licenses/cyveyl.LICENSE.txt) | Intégration optionnelle au moteur de rendu installé. |
+| CyInsightLib 0.1.0 | [MIT](assets/licenses/cyinsightlib.LICENSE.txt) | Runtime de suivi optionnel partagé avec l’application hôte. |
 | CyDoc 0.2.0 | [MIT](assets/licenses/CyDoc.LICENSE.txt) | Générateur du manuel et lecteur distribué. |
 
 Le fichier `third_party/manifest.json` de la distribution des sources identifie les fichiers C/C++ intégrés et leurs empreintes. Ce tableau est un index ; conservez les conditions complètes et les autres notices fournies pour la compilation retenue. L’outillage documentaire est distinct de l’exécution C++.

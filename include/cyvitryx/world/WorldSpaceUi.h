@@ -18,7 +18,7 @@ namespace cyvitryx {
 
 struct WorldUiRayHit {
     bool hit = false;
-    f32 distance = 0.0f;            // along ray (cm)
+    f32 distance = 0.0f;            // along the normalized ray direction (cm)
     Vec2 uv{0.0f, 0.0f};            // [0..1] x [0..1], (0,0) = top-left, (1,1) = bottom-right
     Vec2 pixelPos{0.0f, 0.0f};      // logical UI pixel coordinates
     cyskalyr::Vec3 localPoint{};    // hit point in panel local frame (cm)
@@ -49,7 +49,8 @@ public:
     [[nodiscard]] const cyskalyr::WorldRigidTransform& worldPose() const noexcept { return desc_.worldPose; }
 
     // Camera-relative f32 raycast (preferred for rendering/picking precision around floating origin).
-    // Panel pose is converted to camera-relative using `cameraOrigin`.
+    // Panel pose is converted to camera-relative using `cameraOrigin`. The ray direction need not be normalized;
+    // zero / non-finite rays (NaN, Inf) never report a hit.
     [[nodiscard]] bool raycastCameraRelative(const cyskalyr::Ray& cameraRelativeRay,
                                              const cyskalyr::DVec3& cameraOrigin,
                                              WorldUiRayHit& outHit) const noexcept;

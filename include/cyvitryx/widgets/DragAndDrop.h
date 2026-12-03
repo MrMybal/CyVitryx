@@ -10,6 +10,8 @@
 
 namespace cyvitryx {
 
+struct UiAffine2D;
+
 struct DragPayload {
     Name payloadType{};
     u64 itemId = 0;
@@ -37,10 +39,19 @@ public:
     void setCallbacks(DragDropCallbacks callbacks) { callbacks_ = std::move(callbacks); }
 
     // Begins a potential drag from `source` at `startPos`.
+    // Never creates or destroys widgets and never invokes callbacks, so WidgetNode pointers held by the caller
+    // stay valid. A drag still in progress is aborted: its ghost is hidden and destroyed later, and its
+    // onCancel notification is deferred (both flushed by the next updatePointer / commitDrop / cancel /
+    // flushDeferred call).
     bool beginPotentialDrag(WidgetTree& tree, WidgetId source, Vec2 startPos, DragPayload payload);
 
+    // Destroys ghosts of aborted drags and fires deferred onCancel callbacks. Mutates the tree.
+    void flushDeferred(WidgetTree& tree);
+
     // Updates pointer position; transitions Pending -> Active once threshold is crossed,
-    // updates Ghost widget position, and hit-tests valid DropTarget widgets.
+    // updates Ghost widget position, and hit-tests valid DropTarget widgets. Drop targets must be effectively
+    // visible (no Collapsed ancestor) and the pointer must lie inside their clip rect; Collapsed subtrees and
+    // subtrees whose clip rect excludes the pointer are pruned.
     void updatePointer(WidgetTree& tree, Vec2 pointerPos);
 
     // Attempts to drop on current hovered valid DropTarget; returns true if accepted.
@@ -59,6 +70,8 @@ public:
 
 private:
     [[nodiscard]] WidgetId hitTestDropTarget(const WidgetTree& tree, Vec2 pos) const noexcept;
+    void hitTestRecursive(const WidgetTree& tree, WidgetId id, Vec2 pos, const UiAffine2D& parentWorld, WidgetId& best,
+                          u16& bestLayer, i32& bestZ) const noexcept;
     void destroyGhost(WidgetTree& tree);
     void clearTargetFlag(WidgetTree& tree);
 
@@ -71,6 +84,11 @@ private:
     bool hoveredTargetAccepts_ = false;
     WidgetId ghostWidget_{};
     DragDropCallbacks callbacks_{};
+
+    // Deferred work from an aborted drag (see beginPotentialDrag)
+    WidgetId staleGhost_{};
+    DragPayload deferredCancelPayload_{};
+    bool hasDeferredCancel_ = false;
 };
 
 } // namespace cyvitryx

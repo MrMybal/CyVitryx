@@ -134,29 +134,43 @@ void addTab(WidgetTree& tree, WidgetId tabView, std::string_view title, WidgetId
         return;
     }
     const i32 tabIdx = static_cast<i32>(tv->payload.options.size());
+    const i32 selected = tv->payload.selectedIndex;
     tv->payload.options.emplace_back(title);
-    if (tree.isAlive(pageContent)) {
-        tree.reparent(pageContent, tabView).ignore();
-        if (WidgetNode* page = tree.get(pageContent)) {
-            page->inlineStyle.setVisibility(tabIdx == tv->payload.selectedIndex ? Visibility::Visible
-                                                                                : Visibility::Collapsed);
-            tree.markDirty(pageContent, WidgetDirtyFlags::Style | WidgetDirtyFlags::Layout);
-        }
+    const bool hasPage = tree.isAlive(pageContent) && pageContent != tabView;
+    // Keep tabPages index-aligned with options (an invalid id marks a tab without page).
+    tv->payload.tabPages.resize(static_cast<usize>(tabIdx), WidgetId::invalid());
+    tv->payload.tabPages.push_back(hasPage ? pageContent : WidgetId::invalid());
+    if (!hasPage) {
+        return;
+    }
+    tree.reparent(pageContent, tabView).ignore();
+    if (WidgetNode* page = tree.get(pageContent)) {
+        page->inlineStyle.setVisibility(tabIdx == selected ? Visibility::Visible : Visibility::Collapsed);
+        tree.markDirty(pageContent, WidgetDirtyFlags::Style | WidgetDirtyFlags::Layout);
     }
 }
 
 void setActiveTab(WidgetTree& tree, WidgetId tabView, i32 tabIndex) noexcept {
     WidgetNode* tv = tree.get(tabView);
-    if (!tv || tv->children.empty()) {
+    if (!tv) {
         return;
     }
-    const i32 clamped = cyskalyr::clamp(tabIndex, 0, static_cast<i32>(tv->children.size()) - 1);
+    // Tab index -> page through tabPages. TabViews built without addTab (no tabPages) fall back to children.
+    const bool mapped = !tv->payload.tabPages.empty();
+    const usize tabCount = mapped ? tv->payload.tabPages.size() : tv->children.size();
+    if (tabCount == 0) {
+        return;
+    }
+    const i32 clamped = cyskalyr::clamp(tabIndex, 0, static_cast<i32>(tabCount) - 1);
     tv->payload.selectedIndex = clamped;
-    for (usize i = 0; i < tv->children.size(); ++i) {
-        if (WidgetNode* page = tree.get(tv->children[i])) {
-            page->inlineStyle.setVisibility(static_cast<i32>(i) == clamped ? Visibility::Visible : Visibility::Collapsed);
-            tree.markDirty(tv->children[i], WidgetDirtyFlags::Style | WidgetDirtyFlags::Layout);
+    for (usize i = 0; i < tabCount; ++i) {
+        const WidgetId pageId = mapped ? tv->payload.tabPages[i] : tv->children[i];
+        WidgetNode* page = tree.get(pageId);
+        if (!page || page->parent != tabView) {
+            continue; // page destroyed or moved elsewhere
         }
+        page->inlineStyle.setVisibility(static_cast<i32>(i) == clamped ? Visibility::Visible : Visibility::Collapsed);
+        tree.markDirty(pageId, WidgetDirtyFlags::Style | WidgetDirtyFlags::Layout);
     }
 }
 

@@ -1,6 +1,7 @@
 // CyVitryx - src/widgets/Widget.cpp
 // Copyright (c) 2026 MrMybal CyberAlien — MIT License
 #include "cyvitryx/widgets/Widget.h"
+#include "debug/Trace.h"
 
 #include <algorithm>
 
@@ -194,14 +195,28 @@ Status WidgetTree::reparent(WidgetId child, WidgetId newParent, usize insertInde
     return Status::success();
 }
 
+void WidgetTree::unregisterIdKey(const std::string& key, WidgetId id) noexcept {
+    if (key.empty()) {
+        return;
+    }
+    const Name name(key);
+    std::vector<WidgetId>* holders = idKeyMap_.find(name);
+    if (!holders) {
+        return;
+    }
+    // Only drop this widget's own entry: another widget sharing the key keeps it.
+    holders->erase(std::remove(holders->begin(), holders->end(), id), holders->end());
+    if (holders->empty()) {
+        idKeyMap_.erase(name);
+    }
+}
+
 void WidgetTree::destroySubtreeUnchecked(WidgetId id) {
     // Copy child list before mutating SlotMap
     std::vector<WidgetId> kids;
     if (WidgetNode* n = nodes_.find(id)) {
         kids = std::move(n->children);
-        if (!n->idKey.empty()) {
-            idKeyMap_.erase(Name(n->idKey));
-        }
+        unregisterIdKey(n->idKey, id);
     }
     for (WidgetId c : kids) {
         destroySubtreeUnchecked(c);
@@ -252,12 +267,11 @@ Status WidgetTree::setIdKey(WidgetId id, std::string_view key) {
     if (!node) {
         return makeError(UiError::InvalidWidget, "setIdKey: invalid WidgetId");
     }
-    if (!node->idKey.empty()) {
-        idKeyMap_.erase(Name(node->idKey));
-    }
+    // Re-assigning the same key moves this widget back to the front of the lookup order.
+    unregisterIdKey(node->idKey, id);
     node->idKey = std::string(key);
     if (!node->idKey.empty()) {
-        idKeyMap_.insertOrAssign(Name(node->idKey), id);
+        idKeyMap_[Name(node->idKey)].push_back(id);
     }
     return Status::success();
 }
@@ -266,8 +280,38 @@ WidgetId WidgetTree::findByIdKey(std::string_view key) const noexcept {
     if (key.empty()) {
         return WidgetId::invalid();
     }
-    const WidgetId* found = idKeyMap_.find(Name(key));
-    return (found && isAlive(*found)) ? *found : WidgetId::invalid();
+    const std::vector<WidgetId>* holders = idKeyMap_.find(Name(key));
+    if (!holders) {
+        return WidgetId::invalid();
+    }
+    for (auto it = holders->rbegin(); it != holders->rend(); ++it) {
+        if (isAlive(*it)) {
+            return *it;
+        }
+    }
+    return WidgetId::invalid();
+}
+
+bool WidgetTree::isCollapsedInHierarchy(WidgetId id) const noexcept {
+    const WidgetNode* n = nodes_.find(id);
+    if (!n) {
+        return true;
+    }
+    while (n) {
+        if (n->resolvedStyle.visibility == Visibility::Collapsed) {
+            return true;
+        }
+        n = n->parent.isValid() ? nodes_.find(n->parent) : nullptr;
+    }
+    return false;
+}
+
+bool WidgetTree::isEffectivelyVisible(WidgetId id) const noexcept {
+    const WidgetNode* n = nodes_.find(id);
+    if (!n || n->resolvedStyle.visibility != Visibility::Visible) {
+        return false;
+    }
+    return !isCollapsedInHierarchy(n->parent.isValid() ? n->parent : id);
 }
 
 void WidgetTree::markDirty(WidgetId id, WidgetDirtyFlags flags) noexcept {
@@ -276,6 +320,10 @@ void WidgetTree::markDirty(WidgetId id, WidgetDirtyFlags flags) noexcept {
         return;
     }
     node->dirty |= flags;
+    const bool layoutChange = cysokl::hasAny(flags, WidgetDirtyFlags::Layout | WidgetDirtyFlags::SubtreeLayout);
+    if (layoutChange) {
+        node->naturalSizeValid = false;
+    }
 
     WidgetDirtyFlags ancestorFlags = WidgetDirtyFlags::None;
     if (cysokl::hasAny(flags, WidgetDirtyFlags::Style | WidgetDirtyFlags::SubtreeStyle)) {
@@ -288,27 +336,47 @@ void WidgetTree::markDirty(WidgetId id, WidgetDirtyFlags flags) noexcept {
         ancestorFlags |= WidgetDirtyFlags::SubtreeVisual;
     }
 
+    // Walk up the ancestor chain, stopping at the first ancestor that already carries every needed Subtree* flag
+    // and, for a layout change, whose cached natural size is already invalid. Why stopping there is safe:
+    //  - Natural sizes: measuring a node measures (validates) every child its size depends on, so a valid
+    //    ancestor never depends on an invalid node; everything above an invalid ancestor that depends on this
+    //    node depends on it through that ancestor and is therefore invalid already.
+    //  - Subtree flags: Visual flags are never cleared and the style pass clears whole flagged subtrees, so
+    //    "flagged node => flagged ancestors" holds for them. Layout breaks it in one place only: a Collapsed node
+    //    (laid out or skipped by its parent) keeps or clears its own flags without visiting its descendants, so
+    //    a node inside a collapsed subtree may stay flagged while the collapsed node above it is not. Stopping
+    //    there is harmless: nothing under a Collapsed node is laid out, and un-collapsing always marks the node
+    //    itself Layout (style pass visibility change, Virtualized/DragAndDrop placeItem), which re-flags the
+    //    chain above it and makes the layout pass descend into its (still flagged) subtree.
     WidgetId cur = node->parent;
     while (cur.isValid()) {
         WidgetNode* anc = nodes_.find(cur);
         if (!anc) {
             break;
         }
-        if (cysokl::hasAll(anc->dirty, ancestorFlags)) {
+        if (cysokl::hasAll(anc->dirty, ancestorFlags) && (!layoutChange || !anc->naturalSizeValid)) {
             break;
         }
         anc->dirty |= ancestorFlags;
+        if (layoutChange) {
+            anc->naturalSizeValid = false;
+        }
         cur = anc->parent;
     }
 }
 
 void WidgetTree::markAllDirty(WidgetDirtyFlags flags) noexcept {
+    const bool layoutChange = cysokl::hasAny(flags, WidgetDirtyFlags::Layout | WidgetDirtyFlags::SubtreeLayout);
     for (WidgetNode& node : nodes_) {
         node.dirty |= flags;
+        if (layoutChange) {
+            node.naturalSizeValid = false;
+        }
     }
 }
 
 void WidgetTree::resolveStyles(const StyleSheet& sheet, const UiMaterialLibrary* materials) noexcept {
+    CYV_TRACE_SCOPE("CyVitryx.WidgetTree.resolveStyles");
     resolveSubtreeStyles(root_, sheet, materials, 1.0f, false);
 }
 
@@ -328,26 +396,77 @@ void WidgetTree::resolveSubtreeStyles(WidgetId id, const StyleSheet& sheet, cons
     bool opacityChanged = false;
     if (needSelf) {
         const f32 prevOpacity = node->computedOpacity;
+        // Snapshot everything the style can change that influences layout or clipping.
+        const Edges prevPadding = node->layout.padding;
+        const Edges prevMargin = node->layout.margin;
+        const Length prevWidth = node->layout.width;
+        const Length prevHeight = node->layout.height;
+        const bool prevClip = node->clipChildren;
+        const Visibility prevVisibility = node->resolvedStyle.visibility;
+        const f32 prevFontSize = node->resolvedStyle.fontSize;
+        const f32 prevLineHeight = node->resolvedStyle.lineHeight;
+        const FontId prevFont = node->resolvedStyle.fontId;
+        // Override values applied by the previous resolve (meaningful only while the matching mask bit is set):
+        // resolvedStyle's padding/margin/width/height are written by sheet.resolve() only.
+        const Edges appliedPadding = node->resolvedStyle.padding;
+        const Edges appliedMargin = node->resolvedStyle.margin;
+        const Length appliedWidth = node->resolvedStyle.width;
+        const Length appliedHeight = node->resolvedStyle.height;
+
         const cysokl::Span<const Name> classes(node->styleClasses.data(), node->styleClasses.size());
         sheet.resolve(classes, node->inlineStyle, node->state, node->resolvedStyle);
 
-        if (node->resolvedStyle.hasPaddingOverride) {
-            node->layout.padding = node->resolvedStyle.padding;
-        }
-        if (node->resolvedStyle.hasMarginOverride) {
-            node->layout.margin = node->resolvedStyle.margin;
-        }
-        if (node->resolvedStyle.hasWidthOverride) {
-            node->layout.width = node->resolvedStyle.width;
-        }
-        if (node->resolvedStyle.hasHeightOverride) {
-            node->layout.height = node->resolvedStyle.height;
-        }
-        if (node->resolvedStyle.clipChildren) {
-            node->clipChildren = true;
+        // Style overrides of layout values: save the authored value the first time an override applies and
+        // restore it once no rule overrides it anymore (e.g. `:hover` padding reverts on unhover). A field that no
+        // longer holds the override value applied last time was written by the author during the override
+        // (EditorApi::setProperty, game code...): that write becomes the new authored base instead of being lost.
+        const auto applyOverride = [node](bool has, u8 bit, auto& field, auto& base, const auto& value,
+                                          const auto& applied) {
+            if ((node->styleOverrideMask & bit) != 0 && !(field == applied)) {
+                base = field;
+            }
+            if (has) {
+                if ((node->styleOverrideMask & bit) == 0) {
+                    base = field;
+                    node->styleOverrideMask = static_cast<u8>(node->styleOverrideMask | bit);
+                }
+                field = value;
+            } else if ((node->styleOverrideMask & bit) != 0) {
+                field = base;
+                node->styleOverrideMask = static_cast<u8>(node->styleOverrideMask & ~bit);
+            }
+        };
+        const ResolvedStyle& rs = node->resolvedStyle;
+        applyOverride(rs.hasPaddingOverride, u8{1}, node->layout.padding, node->styleBasePadding, rs.padding,
+                      appliedPadding);
+        applyOverride(rs.hasMarginOverride, u8{2}, node->layout.margin, node->styleBaseMargin, rs.margin,
+                      appliedMargin);
+        applyOverride(rs.hasWidthOverride, u8{4}, node->layout.width, node->styleBaseWidth, rs.width, appliedWidth);
+        applyOverride(rs.hasHeightOverride, u8{8}, node->layout.height, node->styleBaseHeight, rs.height,
+                      appliedHeight);
+
+        // clipChildren from style: only revert what the style itself switched on (an authored `true` stays).
+        if (rs.clipChildren) {
+            if (!node->clipChildren) {
+                node->clipChildren = true;
+                node->clipFromStyle = true;
+            }
+        } else if (node->clipFromStyle) {
+            node->clipChildren = false;
+            node->clipFromStyle = false;
         }
         if (materials && !node->hasCustomMaterial && node->resolvedStyle.materialId.isValid()) {
             node->material = materials->instantiate(node->resolvedStyle.materialId);
+        }
+
+        const bool layoutAffected =
+            !(prevPadding == node->layout.padding) || !(prevMargin == node->layout.margin) ||
+            !(prevWidth == node->layout.width) || !(prevHeight == node->layout.height) ||
+            prevClip != node->clipChildren || prevVisibility != rs.visibility || prevFontSize != rs.fontSize ||
+            prevLineHeight != rs.lineHeight || prevFont != rs.fontId;
+        if (layoutAffected) {
+            // Pure flag propagation: no SlotMap mutation, `node` stays valid.
+            markDirty(id, WidgetDirtyFlags::Layout | WidgetDirtyFlags::Visual);
         }
 
         node->computedOpacity = parentOpacity * node->resolvedStyle.opacity;

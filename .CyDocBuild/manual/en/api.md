@@ -5,8 +5,8 @@ description: Find installed targets, public headers and the main runtime contrac
 section: Reference
 kind: api
 order: 90
-revision: 1
-previous: rendering
+revision: 2
+previous: tracing
 next: troubleshooting
 ---
 
@@ -17,7 +17,7 @@ next: troubleshooting
 | `CyVitryx::Core` | Retained UI, text, animation, documents, input and draw-list construction. No Vulkan dependency. |
 | `CyVitryx::GpuShaders` | Core plus shader-path integration for the Slang library. |
 | `CyVitryx::CyVitryx` | Convenience target combining Core and GpuShaders. |
-| `CyVitryx::VulkanRunner` | Optional headless Vulkan test support, built with GPU tests enabled. |
+| `CyVitryx::VulkanRunner` | Headless Vulkan test tool of the build tree, built with GPU tests enabled; not installed or exported. |
 | `CyVitryx::CyveylExtension` | Optional Cyveyl render-graph integration, with the current [execution boundary](doc:rendering#cyveyl). |
 
 ## Runtime entry points {#runtime}

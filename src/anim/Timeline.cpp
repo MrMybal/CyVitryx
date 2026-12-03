@@ -1,12 +1,15 @@
 // CyVitryx - src/anim/Timeline.cpp
 // Copyright (c) 2026 MrMybal CyberAlien — MIT License
 #include "cyvitryx/anim/Timeline.h"
+#include "debug/Trace.h"
 
 #include <cyskalyr/core/Math.h>
 #include <cyskalyr/core/Scalar.h>
 #include <cyskalyr/extra/Curves.h>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace cyvitryx {
 
@@ -74,31 +77,91 @@ Vec4 TimelineTrack::sample(f32 timeSec) const noexcept {
     return k0.value + (k1.value - k0.value) * easedT;
 }
 
+namespace {
+
+[[nodiscard]] bool isFinite(f32 v) noexcept { return std::isfinite(v); }
+
+[[nodiscard]] bool hasValidDuration(const UiTimeline& tl) noexcept {
+    return tl.durationSec > 0.0f && isFinite(tl.durationSec);
+}
+
+// Where playback starts: 0, or durationSec when the timeline plays backwards (playbackSpeed < 0).
+[[nodiscard]] f32 startTimeOf(const UiTimeline& tl) noexcept {
+    return (tl.playbackSpeed < 0.0f && hasValidDuration(tl)) ? tl.durationSec : 0.0f;
+}
+
+// NaN timestamps would break the strict weak ordering required by the sort.
+template <typename T>
+void sanitizeTimes(std::vector<T>& items) noexcept {
+    for (T& item : items) {
+        if (std::isnan(item.timeSec)) {
+            item.timeSec = 0.0f; // +/-inf is ordered and kept as is
+        }
+    }
+}
+
+// Stable insertion sort by timeSec: no temporary buffer (std::stable_sort cannot allocate over-aligned Vec4
+// keyframes on MSVC), linear on the already-sorted / nearly-sorted data timelines usually hold.
+template <typename T>
+void stableSortByTime(std::vector<T>& items) noexcept {
+    for (usize i = 1; i < items.size(); ++i) {
+        if (!(items[i].timeSec < items[i - 1].timeSec)) {
+            continue;
+        }
+        T moving = std::move(items[i]);
+        usize j = i;
+        while (j > 0 && moving.timeSec < items[j - 1].timeSec) {
+            items[j] = std::move(items[j - 1]);
+            --j;
+        }
+        items[j] = std::move(moving);
+    }
+}
+
+} // namespace
+
 void UiTimeline::sortKeyframesAndEvents() {
     for (auto& track : tracks) {
-        std::sort(track.keyframes.begin(), track.keyframes.end(),
-                  [](const TimelineKeyframe& a, const TimelineKeyframe& b) { return a.timeSec < b.timeSec; });
+        sanitizeTimes(track.keyframes);
+        stableSortByTime(track.keyframes);
     }
-    std::sort(events.begin(), events.end(),
-              [](const TimelineEvent& a, const TimelineEvent& b) { return a.timeSec < b.timeSec; });
+    sanitizeTimes(events);
+    stableSortByTime(events);
+    needsSort = false;
 }
 
 TimelineId UiTimelinePlayer::addTimeline(UiTimeline timeline) {
     timeline.sortKeyframesAndEvents();
+    // A fresh backwards timeline left at t = 0 would sit at its END and stop on the first tick.
+    if (timeline.currentTime == 0.0f && !timeline.reverseDir) {
+        timeline.currentTime = startTimeOf(timeline);
+    }
     return timelines_.emplace(std::move(timeline));
 }
 
 bool UiTimelinePlayer::removeTimeline(TimelineId id) noexcept { return timelines_.erase(id); }
 
-UiTimeline* UiTimelinePlayer::get(TimelineId id) noexcept { return timelines_.find(id); }
+UiTimeline* UiTimelinePlayer::get(TimelineId id) noexcept {
+    UiTimeline* tl = timelines_.find(id);
+    if (tl) {
+        tl->needsSort = true; // caller may edit keyframes / events through this pointer
+    }
+    return tl;
+}
 
 const UiTimeline* UiTimelinePlayer::get(TimelineId id) const noexcept { return timelines_.find(id); }
+
+void UiTimelinePlayer::markModified(TimelineId id) noexcept {
+    if (UiTimeline* tl = timelines_.find(id)) {
+        tl->sortKeyframesAndEvents();
+    }
+}
 
 void UiTimelinePlayer::play(TimelineId id, bool resetToStart) noexcept {
     if (UiTimeline* tl = timelines_.find(id)) {
         if (resetToStart) {
-            tl->currentTime = 0.0f;
             tl->reverseDir = false;
+            tl->currentTime = startTimeOf(*tl);
         }
         tl->playing = true;
     }
@@ -113,14 +176,18 @@ void UiTimelinePlayer::pause(TimelineId id) noexcept {
 void UiTimelinePlayer::stop(TimelineId id) noexcept {
     if (UiTimeline* tl = timelines_.find(id)) {
         tl->playing = false;
-        tl->currentTime = 0.0f;
+        tl->currentTime = startTimeOf(*tl); // durationSec for a backwards timeline, like play(id, true)
         tl->reverseDir = false;
     }
 }
 
 void UiTimelinePlayer::seek(TimelineId id, f32 timeSec, WidgetTree& tree) noexcept {
     if (UiTimeline* tl = timelines_.find(id)) {
-        tl->currentTime = cyskalyr::clamp(timeSec, 0.0f, tl->durationSec);
+        if (tl->needsSort) {
+            tl->sortKeyframesAndEvents();
+        }
+        const f32 maxTime = hasValidDuration(*tl) ? tl->durationSec : 0.0f;
+        tl->currentTime = (timeSec == timeSec) ? cyskalyr::clamp(timeSec, 0.0f, maxTime) : 0.0f;
         for (const auto& track : tl->tracks) {
             applyTrack(track, tl->currentTime, tree);
         }
@@ -198,14 +265,93 @@ void UiTimelinePlayer::applyTrack(const TimelineTrack& track, f32 timeSec, Widge
     }
 }
 
-void UiTimelinePlayer::dispatchEventsInRange(const UiTimeline& tl, f32 prevTime, f32 nextTime,
-                                             bool forward) const noexcept {
+void UiTimelinePlayer::queueEventsInRange(const UiTimeline& tl, f32 fromTime, f32 toTime, bool forward,
+                                          bool includeFrom) {
     for (const auto& ev : tl.events) {
-        const bool crossed =
-            forward ? (ev.timeSec > prevTime && ev.timeSec <= nextTime) || (prevTime == 0.0f && ev.timeSec == 0.0f && nextTime > 0.0f)
-                    : (ev.timeSec < prevTime && ev.timeSec >= nextTime);
-        if (!crossed) continue;
+        const bool crossed = forward ? (ev.timeSec > fromTime && ev.timeSec <= toTime)
+                                     : (ev.timeSec < fromTime && ev.timeSec >= toTime);
+        if (crossed || (includeFrom && ev.timeSec == fromTime)) {
+            pendingEvents_.push_back(ev);
+        }
+    }
+}
 
+// Advances `tl` by `distance` timeline seconds (>= 0) in its current playback direction. Returns the time at
+// which tracks must be sampled.
+f32 UiTimelinePlayer::advance(UiTimeline& tl, f32 distance) {
+    const bool speedNegative = tl.playbackSpeed < 0.0f;
+    if (!hasValidDuration(tl)) {
+        // Degenerate timeline: apply its end state immediately and stop.
+        for (const auto& ev : tl.events) {
+            if (ev.timeSec <= 0.0f) {
+                pendingEvents_.push_back(ev);
+            }
+        }
+        tl.currentTime = 0.0f;
+        tl.reverseDir = false;
+        tl.playing = false;
+        return speedNegative ? std::numeric_limits<f32>::lowest() : std::numeric_limits<f32>::max();
+    }
+    const f32 duration = tl.durationSec;
+    f32 t = (tl.currentTime == tl.currentTime) ? cyskalyr::clamp(tl.currentTime, 0.0f, duration) : 0.0f;
+    if (!(distance > 0.0f) || !isFinite(distance)) {
+        tl.currentTime = t;
+        return t;
+    }
+
+    // Large steps on cyclic timelines: drop whole cycles (fmod) so that at most kMaxEventCyclesPerTick
+    // cycles of events are dispatched.
+    if (tl.looping) {
+        const f32 period = tl.pingPong ? (2.0f * duration) : duration;
+        if (distance > period) {
+            distance = period + std::fmod(distance - period, period);
+        }
+    }
+
+    const f32 origin = speedNegative ? duration : 0.0f;
+    bool includeFrom = (t == origin) && !tl.reverseDir;
+    for (u32 segment = 0; segment < 16u && distance > 0.0f && tl.playing; ++segment) {
+        const bool towardsEnd = (!speedNegative) != tl.reverseDir; // moving towards durationSec?
+        const f32 boundary = towardsEnd ? duration : 0.0f;
+        const f32 room = towardsEnd ? (duration - t) : t;
+        if (distance < room) {
+            const f32 next = towardsEnd ? (t + distance) : (t - distance);
+            queueEventsInRange(tl, t, next, towardsEnd, includeFrom);
+            t = next;
+            break;
+        }
+        queueEventsInRange(tl, t, boundary, towardsEnd, includeFrom);
+        distance -= room;
+        t = boundary;
+        includeFrom = false;
+
+        if (!tl.reverseDir) {
+            // Reached the far end (in the playback-speed direction).
+            if (tl.pingPong) {
+                tl.reverseDir = true;
+            } else if (tl.looping) {
+                t = origin;
+                includeFrom = true; // a new cycle starts: events at the origin fire again
+            } else {
+                tl.playing = false;
+            }
+        } else {
+            // Came back to the origin after a pingPong bounce.
+            if (tl.looping) {
+                tl.reverseDir = false;
+            } else {
+                tl.playing = false;
+            }
+        }
+    }
+    tl.currentTime = t;
+    return t;
+}
+
+void UiTimelinePlayer::flushPendingEvents() noexcept {
+    // Index-based: callbacks may add / remove timelines (nested ticks are rejected by `ticking_`).
+    for (usize i = 0; i < pendingEvents_.size(); ++i) {
+        const TimelineEvent ev = pendingEvents_[i];
         if (soundSink_ && !ev.soundCue.empty()) {
             UiSoundEvent sev{};
             sev.soundCue = ev.soundCue;
@@ -218,57 +364,52 @@ void UiTimelinePlayer::dispatchEventsInRange(const UiTimeline& tl, f32 prevTime,
             eventCb_(ev, eventUser_);
         }
     }
+    pendingEvents_.clear();
 }
 
 void UiTimelinePlayer::tick(f32 dt, WidgetTree& tree) noexcept {
-    if (!(dt > 0.0f)) return;
+    CYV_TRACE_SCOPE("CyVitryx.UiTimelinePlayer.tick");
+    if (ticking_ || !(dt > 0.0f) || !isFinite(dt)) return;
+    ticking_ = true;
     for (UiTimeline& tl : timelines_) {
-        if (!tl.playing || !(tl.durationSec > 0.0f)) continue;
-
-        const f32 prev = tl.currentTime;
-        const f32 step = dt * tl.playbackSpeed * (tl.reverseDir ? -1.0f : 1.0f);
-        f32 next = prev + step;
-
-        if (step >= 0.0f) {
-            if (next >= tl.durationSec) {
-                dispatchEventsInRange(tl, prev, tl.durationSec, true);
-                if (tl.pingPong) {
-                    tl.currentTime = tl.durationSec;
-                    tl.reverseDir = true;
-                } else if (tl.looping) {
-                    const f32 wrapped = next - tl.durationSec;
-                    tl.currentTime = wrapped < tl.durationSec ? wrapped : 0.0f;
-                    if (tl.currentTime > 0.0f) {
-                        dispatchEventsInRange(tl, 0.0f, tl.currentTime, true);
-                    }
-                } else {
-                    tl.currentTime = tl.durationSec;
-                    tl.playing = false;
-                }
-            } else {
-                tl.currentTime = next;
-                dispatchEventsInRange(tl, prev, next, true);
-            }
-        } else {
-            if (next <= 0.0f) {
-                dispatchEventsInRange(tl, prev, 0.0f, false);
-                if (tl.pingPong && tl.looping) {
-                    tl.currentTime = 0.0f;
-                    tl.reverseDir = false;
-                } else {
-                    tl.currentTime = 0.0f;
-                    tl.playing = false;
-                }
-            } else {
-                tl.currentTime = next;
-                dispatchEventsInRange(tl, prev, next, false);
-            }
+        if (!tl.playing) continue;
+        if (tl.needsSort) {
+            tl.sortKeyframesAndEvents();
         }
-
+        const f32 speed = isFinite(tl.playbackSpeed) ? cyskalyr::abs(tl.playbackSpeed) : 0.0f;
+        const f32 sampleTime = advance(tl, dt * speed);
         for (const auto& track : tl.tracks) {
-            applyTrack(track, tl.currentTime, tree);
+            applyTrack(track, sampleTime, tree);
         }
     }
+    flushPendingEvents();
+    ticking_ = false;
+}
+
+void UiTimelinePlayer::finishAll(WidgetTree& tree) noexcept {
+    CYV_TRACE_SCOPE("CyVitryx.UiTimelinePlayer.finishAll");
+    if (ticking_) return;
+    ticking_ = true;
+    for (UiTimeline& tl : timelines_) {
+        if (!tl.playing) continue;
+        if (tl.needsSort) {
+            tl.sortKeyframesAndEvents();
+        }
+        if (tl.looping && hasValidDuration(tl)) {
+            continue; // endless animation: frozen in place while reduced motion is active
+        }
+        if (!(tl.playbackSpeed != 0.0f) || !isFinite(tl.playbackSpeed)) {
+            continue; // effectively paused
+        }
+        // A non-looping timeline reaches its end within one round trip (2 x duration).
+        const f32 distance = hasValidDuration(tl) ? (2.0f * tl.durationSec + 1.0f) : 0.0f;
+        const f32 sampleTime = advance(tl, distance);
+        for (const auto& track : tl.tracks) {
+            applyTrack(track, sampleTime, tree);
+        }
+    }
+    flushPendingEvents();
+    ticking_ = false;
 }
 
 } // namespace cyvitryx

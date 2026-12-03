@@ -18,7 +18,7 @@ Vérifiez que CySokl et CySkalyr sont des paquets installés, pas seulement des 
 
 Vérifiez d’abord si `UiDrawList::primitives` est vide. Dans ce cas, examinez tailles, visibilité, rattachement au parent et état de modification des widgets ; appelez `update` avant de produire les données de dessin. Si des primitives existent, contrôlez transferts, liaisons de ressources, cible de sortie et passes de composition dans votre moteur de rendu.
 
-Les exemples sont des programmes console. L’extension Cyveyl actuelle déclare des passes sans exécuter les commandes de rendu UI. Leur lancement n’ouvre donc pas automatiquement une interface graphique. Consultez le [contrat de rendu](doc:rendering#cyveyl).
+Les exemples sont des programmes console. L’extension Cyveyl actuelle est expérimentale et n’enregistre aucune passe de rendu. Leur lancement n’ouvre donc pas automatiquement une interface graphique. Consultez le [contrat de rendu](doc:rendering#cyveyl).
 
 ## Les shaders ou le texte manquent {#resources}
 

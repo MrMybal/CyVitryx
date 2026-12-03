@@ -12,6 +12,7 @@ CyVitryx is distributed as a C++20 and Slang source library. This version number
 - `.cyui` JSON and compact binary document codecs, templates and editor integration APIs.
 - Batched draw-list generation, Slang UI shaders, world-space panel picking and an optional Vulkan test runner.
 - An English/French offline manual generated with **CyDoc 0.2.0**.
+- Optional CyInsightLib instrumentation for CPU scopes, UI counters and document diagnostics, controlled by an application-owned session.
 
 ## Requirements
 
@@ -20,7 +21,7 @@ CMake 3.24+, C++20, CySokl 0.2 and CySkalyr 0.10 with matching static/shared fla
 ## Current limitations
 
 - The host supplies the rendering backend and platform event loop.
-- The Cyveyl extension registers shader paths and declares render-graph passes. Its execution callbacks do not currently bind pipelines or submit UI draws/compute dispatches; full Cyveyl UI composition remains to be implemented.
+- The Cyveyl extension is experimental: it registers shader include paths passed at runtime and records no render-graph pass. Cyveyl UI composition requires bindless shader variants and remains to be implemented.
 - Examples are console integration programs. Editor APIs do not include a standalone WYSIWYG editor executable.
 - Zero-allocation steady-state operation depends on preallocated capacities and workload; creating widgets, growing buffers or changing string data can allocate.
 - Windows x64 is the environment described by the existing validation report. Other platform helpers and source paths require validation on their target platforms.

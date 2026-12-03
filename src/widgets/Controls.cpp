@@ -147,11 +147,58 @@ WidgetId createViewportWidget(WidgetTree& tree, WidgetId parent, u32 viewportId,
     return id;
 }
 
+namespace {
+
+[[nodiscard]] bool isUtf8Continuation(char c) noexcept { return (static_cast<u8>(c) & 0xC0u) == 0x80u; }
+
+// Clamps a byte offset into [0, size] and moves it back onto a UTF-8 codepoint boundary.
+[[nodiscard]] u32 clampToBoundary(const std::string& text, u32 offset) noexcept {
+    u32 o = std::min(offset, static_cast<u32>(text.size()));
+    while (o > 0 && o < text.size() && isUtf8Continuation(text[o])) {
+        --o;
+    }
+    return o;
+}
+
+// Keeps cursor / selection valid after any external text change (setText, bindings, documents...).
+void clampTextState(WidgetPayload& p) noexcept {
+    p.cursorPos = clampToBoundary(p.text, p.cursorPos);
+    p.selectionStart = clampToBoundary(p.text, p.selectionStart);
+    p.selectionEnd = clampToBoundary(p.text, p.selectionEnd);
+}
+
+[[nodiscard]] usize countCodepoints(std::string_view s) noexcept {
+    usize n = 0;
+    for (const char c : s) {
+        if (!isUtf8Continuation(c)) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+// Byte length of the first `maxCodepoints` codepoints of `s` (never splits a multi-byte sequence).
+[[nodiscard]] usize prefixBytesForCodepoints(std::string_view s, usize maxCodepoints) noexcept {
+    usize seen = 0;
+    for (usize i = 0; i < s.size(); ++i) {
+        if (!isUtf8Continuation(s[i])) {
+            if (seen == maxCodepoints) {
+                return i;
+            }
+            ++seen;
+        }
+    }
+    return s.size();
+}
+
+} // namespace
+
 void setText(WidgetTree& tree, WidgetId id, std::string_view text) {
     WidgetNode* n = tree.get(id);
     if (!n) return;
     if (n->payload.text != text) {
         n->payload.text.assign(text.data(), text.size());
+        clampTextState(n->payload);
         tree.markDirty(id, WidgetDirtyFlags::Layout | WidgetDirtyFlags::Visual);
     }
 }
@@ -211,9 +258,10 @@ void setProgress(WidgetTree& tree, WidgetId id, f32 ratio01) noexcept {
 }
 
 static void eraseSelectionIfAny(WidgetPayload& p) {
+    clampTextState(p);
     const u32 lo = std::min(p.selectionStart, p.selectionEnd);
     const u32 hi = std::max(p.selectionStart, p.selectionEnd);
-    if (hi > lo && hi <= p.text.size()) {
+    if (hi > lo) {
         p.text.erase(lo, hi - lo);
         p.cursorPos = lo;
     }
@@ -225,65 +273,76 @@ void textInputInsertUtf8(WidgetTree& tree, WidgetId id, std::string_view utf8) {
     WidgetNode* n = tree.get(id);
     if (!n || utf8.empty()) return;
     auto& p = n->payload;
+    const usize sizeBefore = p.text.size();
     eraseSelectionIfAny(p);
-    if (p.cursorPos > p.text.size()) {
-        p.cursorPos = static_cast<u32>(p.text.size());
-    }
-    if (p.maxLength > 0 && p.text.size() + utf8.size() > p.maxLength) {
-        const usize allowed = (p.maxLength > p.text.size()) ? (p.maxLength - p.text.size()) : 0;
-        utf8 = utf8.substr(0, allowed);
+    if (p.maxLength > 0) {
+        // maxLength counts codepoints; truncation never cuts inside a UTF-8 sequence.
+        const usize current = countCodepoints(p.text);
+        const usize allowed = (p.maxLength > current) ? (p.maxLength - current) : 0;
+        utf8 = utf8.substr(0, prefixBytesForCodepoints(utf8, allowed));
+        if (utf8.empty()) {
+            // Nothing fits, but a replaced selection was still erased: the text changed.
+            if (p.text.size() != sizeBefore) {
+                tree.markDirty(id, WidgetDirtyFlags::Layout | WidgetDirtyFlags::Visual);
+            }
+            return;
+        }
     }
     p.text.insert(p.cursorPos, utf8.data(), utf8.size());
     p.cursorPos += static_cast<u32>(utf8.size());
     p.selectionStart = p.cursorPos;
     p.selectionEnd = p.cursorPos;
-    tree.markDirty(id, WidgetDirtyFlags::Visual);
+    tree.markDirty(id, WidgetDirtyFlags::Layout | WidgetDirtyFlags::Visual);
 }
 
 void textInputBackspace(WidgetTree& tree, WidgetId id) {
     WidgetNode* n = tree.get(id);
     if (!n) return;
     auto& p = n->payload;
+    clampTextState(p);
     if (p.selectionStart != p.selectionEnd) {
         eraseSelectionIfAny(p);
-        tree.markDirty(id, WidgetDirtyFlags::Visual);
+        tree.markDirty(id, WidgetDirtyFlags::Layout | WidgetDirtyFlags::Visual);
         return;
     }
     if (p.cursorPos == 0 || p.text.empty()) return;
     // Step back over UTF-8 continuation bytes (10xxxxxx)
     u32 prev = p.cursorPos - 1;
-    while (prev > 0 && (static_cast<u8>(p.text[prev]) & 0xC0u) == 0x80u) {
+    while (prev > 0 && isUtf8Continuation(p.text[prev])) {
         --prev;
     }
     p.text.erase(prev, p.cursorPos - prev);
     p.cursorPos = prev;
     p.selectionStart = prev;
     p.selectionEnd = prev;
-    tree.markDirty(id, WidgetDirtyFlags::Visual);
+    tree.markDirty(id, WidgetDirtyFlags::Layout | WidgetDirtyFlags::Visual);
 }
 
 void textInputDelete(WidgetTree& tree, WidgetId id) {
     WidgetNode* n = tree.get(id);
     if (!n) return;
     auto& p = n->payload;
+    clampTextState(p);
     if (p.selectionStart != p.selectionEnd) {
         eraseSelectionIfAny(p);
-        tree.markDirty(id, WidgetDirtyFlags::Visual);
+        tree.markDirty(id, WidgetDirtyFlags::Layout | WidgetDirtyFlags::Visual);
         return;
     }
     if (p.cursorPos >= p.text.size()) return;
     u32 next = p.cursorPos + 1;
-    while (next < p.text.size() && (static_cast<u8>(p.text[next]) & 0xC0u) == 0x80u) {
+    while (next < p.text.size() && isUtf8Continuation(p.text[next])) {
         ++next;
     }
     p.text.erase(p.cursorPos, next - p.cursorPos);
-    tree.markDirty(id, WidgetDirtyFlags::Visual);
+    p.selectionStart = p.cursorPos;
+    p.selectionEnd = p.cursorPos;
+    tree.markDirty(id, WidgetDirtyFlags::Layout | WidgetDirtyFlags::Visual);
 }
 
 void textInputSetCursor(WidgetTree& tree, WidgetId id, u32 byteOffset) noexcept {
     WidgetNode* n = tree.get(id);
     if (!n) return;
-    const u32 clamped = std::min(byteOffset, static_cast<u32>(n->payload.text.size()));
+    const u32 clamped = clampToBoundary(n->payload.text, byteOffset);
     n->payload.cursorPos = clamped;
     n->payload.selectionStart = clamped;
     n->payload.selectionEnd = clamped;
@@ -306,6 +365,9 @@ void dropdownAddOption(WidgetTree& tree, WidgetId id, std::string_view label) {
     if (n->payload.selectedIndex < 0) {
         n->payload.selectedIndex = 0;
         n->payload.text = n->payload.options[0];
+        // The displayed label feeds the cached natural size (auto-width Dropdown): Layout, not just Visual.
+        tree.markDirty(id, WidgetDirtyFlags::Layout | WidgetDirtyFlags::Visual);
+        return;
     }
     tree.markDirty(id, WidgetDirtyFlags::Visual);
 }
@@ -315,9 +377,11 @@ void dropdownSetSelected(WidgetTree& tree, WidgetId id, i32 index) noexcept {
     if (!n || n->payload.options.empty()) return;
     const i32 clamped = cyskalyr::clamp(index, 0, static_cast<i32>(n->payload.options.size()) - 1);
     n->payload.selectedIndex = clamped;
+    const bool labelChanged = n->payload.text != n->payload.options[static_cast<usize>(clamped)];
     n->payload.text = n->payload.options[static_cast<usize>(clamped)];
     n->payload.dropdownOpen = false;
-    tree.markDirty(id, WidgetDirtyFlags::Visual);
+    // A new label changes the natural size (auto-width Dropdown): Layout as well as Visual.
+    tree.markDirty(id, labelChanged ? (WidgetDirtyFlags::Layout | WidgetDirtyFlags::Visual) : WidgetDirtyFlags::Visual);
 }
 
 void dropdownSetOpen(WidgetTree& tree, WidgetId id, bool open) noexcept {

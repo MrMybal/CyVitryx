@@ -7,6 +7,9 @@
 #include "cyvitryx/widgets/Widget.h"
 
 #include <cyskalyr/core/Math.h>
+#include <cysokl/containers/HashMap.h>
+
+#include <cmath>
 #include <vector>
 
 namespace cyvitryx {
@@ -30,7 +33,16 @@ struct CriticallyDampedSpring {
         velocity = (v0 - omega * c2 * dt) * decay;
     }
 
+    [[nodiscard]] static bool isValidOmega(f32 omega) noexcept { return omega > 0.0f && std::isfinite(omega); }
+
+    // Returns true once converged. A non-positive / non-finite angular frequency (or a non-finite state)
+    // cannot converge: the value snaps to the target instead of staying active forever.
     [[nodiscard]] bool stepScalar(f32& value, f32& velocity, f32 target, f32 dt) const noexcept {
+        if (!isValidOmega(angularFrequency) || !std::isfinite(value) || !std::isfinite(velocity)) {
+            value = target;
+            velocity = 0.0f;
+            return true;
+        }
         step(value, velocity, target, angularFrequency, dt);
         if (cyskalyr::abs(value - target) <= settleEpsilon && cyskalyr::abs(velocity) <= settleEpsilon) {
             value = target;
@@ -78,24 +90,58 @@ struct SpringBinding {
 
 class SpringAnimator {
 public:
-    SpringAnimator() { springs_.reserve(128); }
+    SpringAnimator() {
+        springs_.reserve(128);
+        index_.reserve(128);
+    }
 
-    // Creates or retargets a spring for (widget, property, materialParam).
-    void setTarget(WidgetId widget, SpringProperty property, f32 currentValue, f32 targetValue, f32 omega = 18.0f,
+    // Creates or retargets a spring for (widget, property, materialParam). A settled (inactive) spring restarts
+    // from `currentValue` with zero velocity; an active one keeps its in-flight value and velocity.
+    // Returns false (and changes nothing) for non-finite values or omega <= 0 / NaN.
+    bool setTarget(WidgetId widget, SpringProperty property, f32 currentValue, f32 targetValue, f32 omega = 18.0f,
                    Name materialParam = {});
 
     // Adds an instantaneous impulse to a spring's velocity (e.g. button punch / bounce feedback).
     void addImpulse(WidgetId widget, SpringProperty property, f32 velocityImpulse, Name materialParam = {}) noexcept;
 
-    // Steps all active springs and writes updated values directly into `tree`.
-    // Zero heap allocations per frame!
+    // Steps all active springs and writes updated values directly into `tree`. Springs whose widget was
+    // destroyed are removed (settled ones lazily: on the next tick after the tree lost widgets, or by a
+    // round-robin probe). Settled springs cost no widget lookup. Zero heap allocations per frame!
     void tick(f32 dt, WidgetTree& tree) noexcept;
 
-    void clear() noexcept { springs_.clear(); }
+    // Snaps every active spring to its target (reduced-motion accessibility mode).
+    void settleAll(WidgetTree& tree) noexcept;
+
+    // Drops every spring bound to `widget`.
+    void removeWidget(WidgetId widget) noexcept;
+
+    void clear() noexcept {
+        springs_.clear();
+        index_.clear();
+    }
     [[nodiscard]] usize activeCount() const noexcept;
+    [[nodiscard]] usize trackedCount() const noexcept { return springs_.size(); }
 
 private:
+    struct Key {
+        WidgetId widget{};
+        SpringProperty property = SpringProperty::ScaleX;
+        Name materialParam{};
+
+        [[nodiscard]] u64 hash() const noexcept {
+            return widget.hash() ^ (materialParam.hash() * 0x9E3779B97F4A7C15ull) ^
+                   (static_cast<u64>(property) << 56);
+        }
+        friend bool operator==(const Key&, const Key&) noexcept = default;
+    };
+
+    void eraseAt(usize index) noexcept;
+    void applyValue(const SpringBinding& s, WidgetNode& node, WidgetTree& tree) noexcept;
+
     std::vector<SpringBinding> springs_;
+    cysokl::HashMap<Key, u32> index_; // Key -> index in springs_
+    usize lastWidgetCount_ = 0;       // tree.widgetCount() at the previous tick (a drop triggers a full purge)
+    usize probeCursor_ = 0;           // round-robin liveness probe of settled springs
 };
 
 } // namespace cyvitryx

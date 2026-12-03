@@ -18,7 +18,7 @@ Check that CySokl and CySkalyr are installed packages, not just source directori
 
 First check whether `UiDrawList::primitives` is empty. If it is, inspect widget sizes, visibility, parent attachment and dirty state; call `update` before constructing draw data. If it contains primitives, inspect your renderer's uploads, resource bindings, output target and composition passes.
 
-The examples are console programs. The current Cyveyl extension declares passes but does not execute UI rendering dispatches. Running either does not open a graphical interface automatically. See [the rendering contract](doc:rendering#cyveyl).
+The examples are console programs. The current Cyveyl extension is experimental and records no render pass. Running either does not open a graphical interface automatically. See [the rendering contract](doc:rendering#cyveyl).
 
 ## Shaders or text are missing {#resources}
 

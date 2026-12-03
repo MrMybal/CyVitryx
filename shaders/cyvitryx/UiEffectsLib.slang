@@ -48,9 +48,16 @@ public struct HologramMaterial : IUiMaterial {
         float scan = 0.72 + 0.28 * sin(input.uv.y * density + t * speed * 6.28318);
         float flicker = 1.0 - flickerAmp * (0.5 + 0.5 * sin(t * 43.0 + sin(t * 17.0)));
         float edge = saturate(exp(input.sdfDistance * 0.12));
-        float3 rgb = holoCol.rgb * (scan * flicker + edge * fresnelGlow);
-        float alpha = saturate((0.45 + 0.55 * edge) * holoCol.a * input.uniforms.timeAndOpacity.z);
-        return float4(rgb, alpha);
+        float3 holoRgb = holoCol.rgb * (scan * flicker + edge * fresnelGlow);
+        float holoA = saturate((0.45 + 0.55 * edge) * holoCol.a);
+
+        // The hologram is projected onto the widget's own base fill (the material replaces the fill, so it
+        // composes the base itself). Both alphas are taken without widget opacity, which is applied once.
+        float opacity = input.uniforms.timeAndOpacity.z;
+        float baseA = (opacity > 1e-4) ? saturate(input.baseColor.a / opacity) : 0.0;
+        float outA = holoA + baseA * (1.0 - holoA);
+        float3 rgb = (outA > 1e-5) ? (holoRgb * holoA + input.baseColor.rgb * baseA * (1.0 - holoA)) / outA : holoRgb;
+        return float4(rgb, outA * opacity);
     }
 };
 
@@ -84,7 +91,8 @@ public struct LiquidGaugeMaterial : IUiMaterial {
         float3 emptyBg = input.baseColor.rgb;
         float3 fillRgb = lerp(liquidCol.rgb * (0.75 + 0.25 * heightFromBottom), foamCol.rgb, saturate(foamBand + bubbles * 0.6));
         float3 rgb = lerp(emptyBg, fillRgb, liquidMask);
-        float alpha = max(input.baseColor.a, liquidMask * liquidCol.a) * input.uniforms.timeAndOpacity.z;
+        // baseColor.a already carries the widget opacity: only the liquid term gets it here.
+        float alpha = max(input.baseColor.a, liquidMask * liquidCol.a * input.uniforms.timeAndOpacity.z);
         return float4(rgb, alpha);
     }
 };
@@ -108,7 +116,7 @@ public struct GlitchMaterial : IUiMaterial {
         float g = baseRgb.g;
         float b = baseRgb.b * (0.85 + 0.3 * cos((input.uv.x - shift * 0.01) * 20.0));
         float scan = 0.92 + 0.08 * sin(input.pixelPos.y * 3.14159);
-        return float4(float3(r, g, b) * scan, input.baseColor.a * input.uniforms.timeAndOpacity.z);
+        return float4(float3(r, g, b) * scan, input.baseColor.a); // opacity already in baseColor.a
     }
 };
 
@@ -127,7 +135,7 @@ public struct DissolveMaskMaterial : IUiMaterial {
         float mask = smoothstep(progress - 0.01, progress + 0.01, noise);
         float burn = (1.0 - smoothstep(progress, progress + edgeWidth, noise)) * mask;
         float3 rgb = lerp(input.baseColor.rgb, edgeCol.rgb * 1.6, burn);
-        return float4(rgb, input.baseColor.a * mask * input.uniforms.timeAndOpacity.z);
+        return float4(rgb, input.baseColor.a * mask); // opacity already in baseColor.a
     }
 };
 
@@ -206,5 +214,5 @@ public float4 evalBuiltInUiMaterial(UiSurfaceInput input) {
     // Custom Slang material fallback: animated energy pulse using scalarParams0.x & vecParams0
     float pulse = 0.5 + 0.5 * sin(input.elapsedTime * 6.0 + input.uv.x * 12.0 + input.uniforms.scalarParams0.x * 6.28318);
     float3 customRgb = lerp(input.baseColor.rgb, input.uniforms.vecParams0.rgb, saturate(input.uniforms.scalarParams0.x));
-    return float4(customRgb * (0.8 + 0.25 * pulse), input.baseColor.a * input.uniforms.timeAndOpacity.z);
+    return float4(customRgb * (0.8 + 0.25 * pulse), input.baseColor.a); // opacity already in baseColor.a
 }

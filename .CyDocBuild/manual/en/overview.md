@@ -24,7 +24,7 @@ CyVitryx 0.1.0 provides the widget, layout and interaction layer for a game inte
 {"type":"flow","title":"Interface frame","description":"The host supplies input, advances the UI and renders the resulting draw list.","nodes":[{"id":"host","label":"Host input","x":0,"y":0},{"id":"context","label":"UiContext update","x":220,"y":0},{"id":"list","label":"UiDrawList","x":440,"y":0},{"id":"renderer","label":"Host renderer","x":660,"y":0}],"edges":[{"from":"host","to":"context"},{"from":"context","to":"list"},{"from":"list","to":"renderer"}]}
 ```
 
-`CyVitryx::Core` depends on CySokl and CySkalyr. It computes layout, routes input and emits API-independent draw data. Slang shaders and the optional Vulkan test runner are separate components. The optional Cyveyl extension currently declares render-graph passes; full UI dispatch in those callbacks remains to be implemented.
+`CyVitryx::Core` depends on CySokl and CySkalyr. It computes layout, routes input and emits API-independent draw data. Slang shaders and the optional Vulkan test runner are separate components. The optional, experimental Cyveyl extension registers shader paths but records no render-graph pass yet.
 
 ## Use this manual {#reading}
 

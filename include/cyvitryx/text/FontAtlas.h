@@ -45,6 +45,13 @@ public:
     FontAtlas() = default;
 
     // Loads a TTF/OTF font from memory via vendored stb_truetype and builds an SDF or MSDF RGBA8 atlas.
+    // stb_truetype is never given the buffer size, so the font is structure-validated first: table directory,
+    // head/maxp/hhea/hmtx sizes, every cmap subtable stb may select, and (TrueType outlines) every loca/glyf glyph
+    // record including composite cycles, depth and expanded size. Malformed fonts return InvalidFont.
+    // CFF/OTF outlines are parsed by stb_truetype's own CFF reader, which is not bounded by the CFF table size:
+    // only load CFF-flavoured fonts from trusted sources.
+    // Codepoints the font does not map (glyph index 0, ".notdef") are skipped and fall back at measure time.
+    // Returns InvalidFont when the atlas is too small to hold every glyph (glyphs placed so far stay usable).
     Status loadFromMemory(cysokl::Span<const u8> fontBytes, const FontAtlasConfig& config = {});
 
     // Loads a TTF/OTF font from disk.
@@ -70,7 +77,12 @@ public:
         return {pixels_.data(), pixels_.size()};
     }
 
-    // Decodes next UTF-8 codepoint from [ptr, end), advancing ptr.
+    static constexpr u32 kReplacementCodepoint = 0xFFFDu;
+
+    // Decodes the next UTF-8 codepoint from [ptr, end), advancing ptr by at least one byte (returns 0 when
+    // ptr >= end). Strict: truncated sequences, invalid continuation bytes, overlong encodings, surrogates and
+    // values above U+10FFFF yield kReplacementCodepoint and consume only the maximal invalid subpart, so a following
+    // ASCII byte such as a newline is never swallowed.
     [[nodiscard]] static u32 decodeUtf8(const char*& ptr, const char* end) noexcept;
 
 private:

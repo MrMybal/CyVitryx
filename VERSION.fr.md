@@ -12,6 +12,7 @@ CyVitryx est distribué sous forme de bibliothèque C++20 et Slang en sources. C
 - Codecs de documents JSON `.cyui` et binaire compact, modèles et API d’intégration à un éditeur.
 - Production de listes de dessin regroupées en lots, shaders Slang, sélection de panneaux 3D et exécuteur de tests Vulkan optionnel.
 - Manuel anglais/français hors ligne généré avec **CyDoc 0.2.0**.
+- Instrumentation CyInsightLib optionnelle pour les portées CPU, compteurs UI et diagnostics de documents, pilotée par une session possédée par l’application.
 
 ## Prérequis
 
@@ -20,7 +21,7 @@ CMake 3.24+, C++20, CySokl 0.2 et CySkalyr 0.10 avec des variantes statiques/par
 ## Limites actuelles
 
 - L’hôte fournit le moteur de rendu et la boucle d’événements de la plateforme.
-- L’extension Cyveyl enregistre les chemins de shaders et déclare les passes du graphe de rendu. Ses fonctions d’exécution ne lient pas encore les pipelines et ne soumettent pas de commandes de dessin ou de calcul pour l’UI ; la composition complète dans Cyveyl reste à implémenter.
+- L’extension Cyveyl est expérimentale : elle enregistre les chemins d’inclusion des shaders transmis à l’exécution et n’ajoute aucune passe au graphe de rendu. La composition UI dans Cyveyl demande des variantes bindless des shaders et reste à implémenter.
 - Les exemples sont des programmes console d’intégration. Les API d’édition ne comprennent pas d’éditeur WYSIWYG autonome.
 - L’absence d’allocation en régime établi dépend des capacités préallouées et de la charge ; créer des widgets, agrandir des tampons ou modifier des chaînes peut allouer.
 - Windows x64 est l’environnement décrit dans le rapport de validation existant. Les assistants et sources pour les autres plateformes demandent une validation sur leurs cibles respectives.

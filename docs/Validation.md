@@ -21,9 +21,11 @@ Measured in Release (`/O2`) on Windows x64:
 
 | Workload | Steady-State Time | Heap Allocations / Frame |
 | --- | --- | --- |
-| Layout **2,000 widgets** (full dirty pass) | **0.085 ms / frame** | **0** |
-| `VirtualList` **10,000 items** (21 pooled widgets) | **0.0004 ms / scroll** | **0** |
-| **1,000 animated widgets** (`tickAnimations` + `layout` + `buildDrawList`, 1,000 prims / 500 batches) | **0.052 ms / frame** | **0** |
+| Layout **2,000 widgets** (full dirty pass) | **0.092 ms / frame** | **0** |
+| `VirtualList` **10,000 items** (21 pooled widgets) | **0.0005 ms / scroll** | **0** |
+| **1,000 animated widgets** (`tickAnimations` + `layout` + `buildDrawList`, 1,000 prims / 1 batch) | **0.076 ms / frame** | **0** |
+| Tile binning **1080p** (120 × 68 tiles, 1,000 primitives, 1.64 prims / tile) | **0.048 ms / frame** | **0** |
+| Slider drag (**2,000 pointer moves**, `onValueChanged` with a 128-byte capture) | **0.0001 ms / move** | **0** |
 
 ## 3. Reproducing Validation
 

@@ -1,6 +1,7 @@
 // CyVitryx - src/text/RichText.cpp
 // Copyright (c) 2026 MrMybal CyberAlien — MIT License
 #include "cyvitryx/text/RichText.h"
+#include "debug/Trace.h"
 
 #include <cyskalyr/core/Math.h>
 
@@ -55,10 +56,50 @@ std::string RichTextDocument::plainText() const {
 }
 
 RichTextDocument parseRichText(std::string_view markup, Color defaultColor) {
+    CYV_TRACE_SCOPE("CyVitryx.parseRichText");
     RichTextDocument doc;
     std::vector<Color> colorStack{defaultColor};
-    std::vector<RichTextStyleFlags> styleStack{RichTextStyleFlags::None};
-    std::vector<RichTextEffect> effectStack{RichTextEffect::None};
+    // A closing tag cancels the most recent *matching* open tag, so mis-nested markup like "[b][i]x[/b]y" ends bold
+    // and keeps italic instead of popping whatever is on top. Amortized O(1) per tag (player chat can be hostile).
+    u32 styleOpenCount[3] = {0, 0, 0}; // Bold, Italic, Underline
+    // Effects: a closing tag marks the topmost open entry of its kind closed (found in O(1) through a per-kind
+    // stack of open positions); closed entries are popped once they reach the top. Only closed entries are ever
+    // popped, so recorded positions stay valid. "[wave][shake]a[/wave][wave]b" thus closes the first wave and
+    // "b" gets Wave (the most recent open effect), not Shake.
+    struct EffectEntry {
+        RichTextEffect effect;
+        bool closed;
+    };
+    std::vector<EffectEntry> effectStack;
+    std::vector<u32> openEffectPos[4]; // indexed by RichTextEffect: positions of open entries in effectStack
+
+    auto currentStyle = [&]() {
+        RichTextStyleFlags s = RichTextStyleFlags::None;
+        if (styleOpenCount[0] > 0) s |= RichTextStyleFlags::Bold;
+        if (styleOpenCount[1] > 0) s |= RichTextStyleFlags::Italic;
+        if (styleOpenCount[2] > 0) s |= RichTextStyleFlags::Underline;
+        return s;
+    };
+    auto closeStyle = [&](u32 slot) {
+        if (styleOpenCount[slot] > 0) --styleOpenCount[slot];
+    };
+    auto openEffect = [&](RichTextEffect e) {
+        openEffectPos[static_cast<u8>(e)].push_back(static_cast<u32>(effectStack.size()));
+        effectStack.push_back({e, false});
+    };
+    auto closeEffect = [&](RichTextEffect e) {
+        std::vector<u32>& open = openEffectPos[static_cast<u8>(e)];
+        if (open.empty()) return; // stray closing tag
+        effectStack[open.back()].closed = true;
+        open.pop_back();
+        while (!effectStack.empty() && effectStack.back().closed) {
+            effectStack.pop_back();
+        }
+    };
+    auto currentEffect = [&]() {
+        // closeEffect pops closed entries off the top, so the top entry (if any) is always open.
+        return effectStack.empty() ? RichTextEffect::None : effectStack.back().effect;
+    };
 
     auto flushText = [&](std::string& buf) {
         if (buf.empty()) return;
@@ -66,82 +107,91 @@ RichTextDocument parseRichText(std::string_view markup, Color defaultColor) {
         run.text = std::move(buf);
         buf.clear();
         run.color = colorStack.back();
-        run.style = styleStack.back();
-        run.effect = effectStack.back();
+        run.style = currentStyle();
+        run.effect = currentEffect();
         doc.runs.push_back(std::move(run));
     };
 
     std::string current;
+    // First ']' after the current '[' (cached): unclosed '[' runs stay linear instead of rescanning the tail.
+    usize nextClose = 0;
+    bool closeValid = false;
     usize i = 0;
     while (i < markup.size()) {
         if (markup[i] == '[') {
-            const usize close = markup.find(']', i + 1);
-            if (close != std::string_view::npos) {
-                const std::string_view tag = markup.substr(i + 1, close - i - 1);
-                bool handled = true;
-                if (tag == "b") {
+            if (!closeValid || (nextClose != std::string_view::npos && nextClose <= i)) {
+                nextClose = markup.find(']', i + 1);
+                closeValid = true;
+            }
+            const usize close = nextClose;
+            if (close == std::string_view::npos) {
+                current.append(markup.data() + i, markup.size() - i); // no tag can close any more
+                break;
+            }
+            const std::string_view tag = markup.substr(i + 1, close - i - 1);
+            bool handled = true;
+            if (tag == "b") {
+                flushText(current);
+                ++styleOpenCount[0];
+            } else if (tag == "/b") {
+                flushText(current);
+                closeStyle(0);
+            } else if (tag == "i") {
+                flushText(current);
+                ++styleOpenCount[1];
+            } else if (tag == "/i") {
+                flushText(current);
+                closeStyle(1);
+            } else if (tag == "u") {
+                flushText(current);
+                ++styleOpenCount[2];
+            } else if (tag == "/u") {
+                flushText(current);
+                closeStyle(2);
+            } else if (tag == "wave") {
+                flushText(current);
+                openEffect(RichTextEffect::Wave);
+            } else if (tag == "/wave") {
+                flushText(current);
+                closeEffect(RichTextEffect::Wave);
+            } else if (tag == "shake") {
+                flushText(current);
+                openEffect(RichTextEffect::Shake);
+            } else if (tag == "/shake") {
+                flushText(current);
+                closeEffect(RichTextEffect::Shake);
+            } else if (tag == "pulse") {
+                flushText(current);
+                openEffect(RichTextEffect::Pulse);
+            } else if (tag == "/pulse") {
+                flushText(current);
+                closeEffect(RichTextEffect::Pulse);
+            } else if (tag.starts_with("color=")) {
+                Color parsed{};
+                if (parseHexColor(tag.substr(6), parsed)) {
                     flushText(current);
-                    styleStack.push_back(styleStack.back() | RichTextStyleFlags::Bold);
-                } else if (tag == "/b") {
-                    flushText(current);
-                    if (styleStack.size() > 1) styleStack.pop_back();
-                } else if (tag == "i") {
-                    flushText(current);
-                    styleStack.push_back(styleStack.back() | RichTextStyleFlags::Italic);
-                } else if (tag == "/i") {
-                    flushText(current);
-                    if (styleStack.size() > 1) styleStack.pop_back();
-                } else if (tag == "u") {
-                    flushText(current);
-                    styleStack.push_back(styleStack.back() | RichTextStyleFlags::Underline);
-                } else if (tag == "/u") {
-                    flushText(current);
-                    if (styleStack.size() > 1) styleStack.pop_back();
-                } else if (tag == "wave") {
-                    flushText(current);
-                    effectStack.push_back(RichTextEffect::Wave);
-                } else if (tag == "/wave") {
-                    flushText(current);
-                    if (effectStack.size() > 1) effectStack.pop_back();
-                } else if (tag == "shake") {
-                    flushText(current);
-                    effectStack.push_back(RichTextEffect::Shake);
-                } else if (tag == "/shake") {
-                    flushText(current);
-                    if (effectStack.size() > 1) effectStack.pop_back();
-                } else if (tag == "pulse") {
-                    flushText(current);
-                    effectStack.push_back(RichTextEffect::Pulse);
-                } else if (tag == "/pulse") {
-                    flushText(current);
-                    if (effectStack.size() > 1) effectStack.pop_back();
-                } else if (tag.starts_with("color=")) {
-                    Color parsed{};
-                    if (parseHexColor(tag.substr(6), parsed)) {
-                        flushText(current);
-                        colorStack.push_back(parsed);
-                    } else {
-                        handled = false;
-                    }
-                } else if (tag == "/color") {
-                    flushText(current);
-                    if (colorStack.size() > 1) colorStack.pop_back();
-                } else if (tag.starts_with("icon=")) {
-                    flushText(current);
-                    RichTextRun iconRun{};
-                    iconRun.isIcon = true;
-                    iconRun.iconName = std::string(tag.substr(5));
-                    iconRun.color = colorStack.back();
-                    iconRun.effect = effectStack.back();
-                    doc.runs.push_back(std::move(iconRun));
+                    colorStack.push_back(parsed);
                 } else {
                     handled = false;
                 }
+            } else if (tag == "/color") {
+                flushText(current);
+                if (colorStack.size() > 1) colorStack.pop_back();
+            } else if (tag.starts_with("icon=")) {
+                flushText(current);
+                RichTextRun iconRun{};
+                iconRun.isIcon = true;
+                iconRun.iconName = std::string(tag.substr(5));
+                iconRun.color = colorStack.back();
+                iconRun.effect = currentEffect();
+                doc.runs.push_back(std::move(iconRun));
+            } else {
+                handled = false;
+            }
 
-                if (handled) {
-                    i = close + 1;
-                    continue;
-                }
+            if (handled) {
+                i = close + 1;
+                continue;
             }
         }
         current.push_back(markup[i]);
@@ -153,6 +203,7 @@ RichTextDocument parseRichText(std::string_view markup, Color defaultColor) {
 
 RichTextLayoutResult layoutRichText(const RichTextDocument& doc, const FontAtlas* atlas, f32 fontSize, f32 maxWidth,
                                     f32 lineHeight, f32 elapsedTime) {
+    CYV_TRACE_SCOPE("CyVitryx.layoutRichText");
     RichTextLayoutResult res;
     const f32 lineStep = fontSize * lineHeight;
     const f32 scale = (atlas && atlas->basePixelHeight() > 0.0f) ? (fontSize / atlas->basePixelHeight()) : 1.0f;
@@ -173,13 +224,21 @@ RichTextLayoutResult layoutRichText(const RichTextDocument& doc, const FontAtlas
         return fallbackAdv;
     };
 
-    auto measureWordWidth = [&](const char* p, const char* end) -> f32 {
+    // Width of the word starting at `p` in run `runIdx`, continuing into the following text runs while no
+    // whitespace or icon intervenes: "[b]Hel[/b]lo" is one word and must wrap as a whole.
+    auto measureWordWidth = [&](usize runIdx, const char* p, const char* end) -> f32 {
         f32 w = 0.0f;
-        while (p < end && *p != ' ' && *p != '\n' && *p != '\t') {
-            const u32 cp = FontAtlas::decodeUtf8(p, end);
-            w += advanceOf(cp);
+        while (true) {
+            while (p < end && *p != ' ' && *p != '\n') {
+                const u32 cp = FontAtlas::decodeUtf8(p, end);
+                w += advanceOf(cp);
+            }
+            if (p < end || ++runIdx >= doc.runs.size() || doc.runs[runIdx].isIcon) {
+                return w;
+            }
+            p = doc.runs[runIdx].text.data();
+            end = p + doc.runs[runIdx].text.size();
         }
-        return w;
     };
 
     auto newLine = [&]() {
@@ -189,8 +248,11 @@ RichTextLayoutResult layoutRichText(const RichTextDocument& doc, const FontAtlas
         ++lineIdx;
     };
 
-    for (const RichTextRun& run : doc.runs) {
+    bool inWord = false; // the previous emitted glyph was a word character (possibly from the previous run)
+    for (usize runIdx = 0; runIdx < doc.runs.size(); ++runIdx) {
+        const RichTextRun& run = doc.runs[runIdx];
         if (run.isIcon) {
+            inWord = false;
             const f32 iconSz = fontSize * 1.1f;
             if (maxWidth > 0.0f && cursorX > 0.0f && cursorX + iconSz > maxWidth) {
                 newLine();
@@ -215,9 +277,11 @@ RichTextLayoutResult layoutRichText(const RichTextDocument& doc, const FontAtlas
             if (*p == '\n') {
                 ++p;
                 newLine();
+                inWord = false;
                 continue;
             }
             if (*p == ' ') {
+                inWord = false;
                 const f32 spAdv = advanceOf(' ');
                 if (maxWidth > 0.0f && cursorX + spAdv > maxWidth) {
                     newLine();
@@ -228,11 +292,14 @@ RichTextLayoutResult layoutRichText(const RichTextDocument& doc, const FontAtlas
                 continue;
             }
 
-            // Word-wrap check at word boundary
-            const f32 wordW = measureWordWidth(p, end);
-            if (maxWidth > 0.0f && cursorX > 0.0f && cursorX + wordW > maxWidth) {
-                newLine();
+            // Word-wrap check at a real word boundary only (never between two runs of the same word)
+            if (!inWord) {
+                const f32 wordW = measureWordWidth(runIdx, p, end);
+                if (maxWidth > 0.0f && cursorX > 0.0f && cursorX + wordW > maxWidth) {
+                    newLine();
+                }
             }
+            inWord = true;
 
             // Emit characters of this word
             while (p < end && *p != ' ' && *p != '\n') {

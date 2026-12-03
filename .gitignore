@@ -17,6 +17,8 @@ CMakeUserPresets.json
 *.ilk
 *.obj
 *.spv
+*.cytrace
+*.cytrace.tmp
 __pycache__/
 *.pyc
 .DS_Store

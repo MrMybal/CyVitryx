@@ -30,6 +30,8 @@ public:
     void setExplicitNeighbor(WidgetId from, UiNavDirection dir, WidgetId to);
 
     // Moves focus in `dir` across focusable widgets using directional cone + alignment scoring.
+    // Candidates inside a 70 degree cone (+/-35 deg around `dir`) or overlapping the current widget on the
+    // perpendicular axis are preferred; others in the half-plane are only used when the cone is empty.
     WidgetId navigate(WidgetTree& tree, UiNavDirection dir);
 
     // Cycles focus in tree order (Tab / Shift+Tab).
@@ -39,7 +41,16 @@ public:
     WidgetId handleStick(WidgetTree& tree, Vec2 stick, f32 dt);
 
     // Smoothly animates the visual focus ring rect toward the currently focused widget (0 alloc).
+    // When the focused widget died or is no longer focusable (hidden, inside a Collapsed subtree, disabled),
+    // focus is dropped and the ring disappears. The non-const overload also clears the stale Focused flag.
+    void tickFocusRing(f32 dt, WidgetTree& tree) noexcept;
     void tickFocusRing(f32 dt, const WidgetTree& tree) noexcept;
+
+    // Drops focus if the focused widget is dead or no longer focusable. Returns true when focus was dropped.
+    bool validateFocus(WidgetTree& tree) noexcept;
+
+    // Focusable in context: alive, focusable, Visible, enabled, non-empty, and no Collapsed ancestor.
+    [[nodiscard]] bool isFocusableInTree(const WidgetTree& tree, WidgetId widget) const noexcept;
 
     [[nodiscard]] WidgetId focusedWidget() const noexcept { return focused_; }
     [[nodiscard]] Rect2f focusRingRect() const noexcept { return ringRect_; }
@@ -47,7 +58,10 @@ public:
 
 private:
     void collectFocusable(const WidgetTree& tree, WidgetId root, std::vector<WidgetId>& out) const;
+    void collectFocusableRecursive(const WidgetTree& tree, WidgetId id, std::vector<WidgetId>& out) const;
     [[nodiscard]] bool isWidgetFocusable(const WidgetNode& n) const noexcept;
+    [[nodiscard]] bool focusedIsStale(const WidgetTree& tree) const noexcept;
+    void stepRing(f32 dt, const Rect2f& target) noexcept;
 
     WidgetId focused_{};
     WidgetId scopeRoot_{};

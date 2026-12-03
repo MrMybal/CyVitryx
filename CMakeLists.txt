@@ -4,7 +4,7 @@ project(CyVitryx VERSION 0.1.0 LANGUAGES CXX)
 # CyVitryx — Shader-Driven In-Game UI, HUD & Diegetic 3D UI Engine of Cyngine.
 # Copyright (c) 2026 MrMybal CyberAlien — MIT License.
 # Zero Vulkan / Cyveyl / CyPylor / CyPhonyr / CyKive dependency in CyVitryx::Core.
-# Zero network downloads at configure time.
+# Normal builds use installed/vendored dependencies. Tracing can fetch CyInsightLib.
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -23,6 +23,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(cmake/SlangShaders.cmake)
+include(cmake/CyInsight.cmake)
 
 function(cyvitryx_apply_strict_flags target_name)
     if(MSVC)
@@ -39,10 +40,22 @@ function(cyvitryx_apply_sanitizer target_name)
         if(MSVC)
             target_compile_options(${target_name} PRIVATE /fsanitize=address /Zi)
             target_link_options(${target_name} PRIVATE /DEBUG /INCREMENTAL:NO)
+            # CySokl/CySkalyr are normally built without ASan: disable the STL container annotations so the
+            # 'annotate_string'/'annotate_vector' link-time checks (LNK2038) match the uninstrumented libraries.
+            target_compile_definitions(${target_name} PRIVATE _DISABLE_STRING_ANNOTATION _DISABLE_VECTOR_ANNOTATION)
         else()
             target_compile_options(${target_name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
             target_link_options(${target_name} PRIVATE -fsanitize=address,undefined)
         endif()
+    endif()
+endfunction()
+
+# MSVC ASan executables load clang_rt.asan_dynamic-x86_64.dll from the compiler's bin directory:
+# put it on PATH for ctest so `ctest --preset windows-x64-asan` runs without a developer prompt.
+function(cyvitryx_sanitizer_test_env test_name)
+    if(CYVITRYX_SANITIZE_ADDRESS AND MSVC)
+        get_filename_component(_cyv_msvc_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        set_property(TEST ${test_name} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_cyv_msvc_bin}")
     endif()
 endfunction()
 
@@ -68,7 +81,7 @@ message(STATUS "CyVitryx: CySokl ${CySokl_VERSION} (${_cyv_cysokl_type}, ${CySok
 message(STATUS "CyVitryx: CySkalyr ${CySkalyr_VERSION} (${_cyv_cyskalyr_type}, ${CySkalyr_DIR})")
 
 function(cyvitryx_copy_runtime_dlls target_name)
-    if(WIN32 AND _cyv_cyskalyr_type STREQUAL "SHARED_LIBRARY")
+    if(WIN32 AND (_cyv_cyskalyr_type STREQUAL "SHARED_LIBRARY" OR CYVITRYX_TRACE_SHARED_RUNTIME))
         add_custom_command(TARGET ${target_name} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${target_name}> $<TARGET_FILE_DIR:${target_name}>
             COMMAND_EXPAND_LISTS)
@@ -106,6 +119,9 @@ add_library(CyVitryxCore STATIC
     src/render/DrawListBuilder.cpp
 )
 add_library(CyVitryx::Core ALIAS CyVitryxCore)
+# core/Version.h is generated from project(VERSION): a single source of truth for the version number.
+set(CYVITRYX_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/include")
+configure_file(src/core/Version.h.in "${CYVITRYX_GENERATED_INCLUDE_DIR}/cyvitryx/core/Version.h" @ONLY)
 set_target_properties(CyVitryxCore PROPERTIES
     EXPORT_NAME Core
     DEBUG_POSTFIX "d"
@@ -115,6 +131,7 @@ target_compile_features(CyVitryxCore PUBLIC cxx_std_20)
 target_include_directories(CyVitryxCore
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${CYVITRYX_GENERATED_INCLUDE_DIR}>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -124,6 +141,7 @@ find_package(Threads REQUIRED)
 target_link_libraries(CyVitryxCore PUBLIC CySkalyr::CySkalyr CySokl::CySokl Threads::Threads)
 cyvitryx_apply_strict_flags(CyVitryxCore)
 cyvitryx_apply_sanitizer(CyVitryxCore)
+cyvitryx_apply_tracing(CyVitryxCore)
 
 # ---------------------------------------------------------------------------
 # CyVitryx::GpuShaders — Slang UI shader library (+ CyVitryx_SHADERS_DIR export)
@@ -200,10 +218,11 @@ set_target_properties(CyVitryxUmbrella PROPERTIES EXPORT_NAME CyVitryx)
 target_link_libraries(CyVitryxUmbrella INTERFACE CyVitryxCore CyVitryxGpuShaders)
 
 set(CYVITRYX_EXPORT_TARGETS CyVitryxCore CyVitryxGpuShaders CyVitryxUmbrella)
-set(CYVITRYX_INSTALL_VULKAN_RUNNER OFF)
 
 # ---------------------------------------------------------------------------
-# CyVitryx::VulkanRunner — opt-in headless Vulkan 1.3 GPU UI test runner (vendored volk)
+# CyVitryx::VulkanRunner — opt-in headless Vulkan 1.3 GPU UI test runner (vendored volk).
+# Build-tree test tool only: its header (src/vulkan/VulkanUiRunner.h) is private and it embeds build-tree
+# shader paths, so it is neither installed nor exported.
 # ---------------------------------------------------------------------------
 if(CYVITRYX_BUILD_GPU_TESTS)
     enable_language(C)
@@ -233,11 +252,10 @@ if(CYVITRYX_BUILD_GPU_TESTS)
     endif()
     cyvitryx_apply_strict_flags(CyVitryxVulkanRunner)
     cyvitryx_apply_sanitizer(CyVitryxVulkanRunner)
+    cyvitryx_apply_tracing(CyVitryxVulkanRunner)
     if(TARGET CyVitryxShaderValidation)
         add_dependencies(CyVitryxVulkanRunner CyVitryxShaderValidation)
     endif()
-    list(APPEND CYVITRYX_EXPORT_TARGETS CyVitryxVulkanRunner)
-    set(CYVITRYX_INSTALL_VULKAN_RUNNER ON)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -270,6 +288,7 @@ if(CYVITRYX_ENABLE_CYVEYL)
     target_link_libraries(CyVitryxCyveylExtension PUBLIC CyVitryxGpuShaders Cyveyl::Cyveyl)
     cyvitryx_apply_strict_flags(CyVitryxCyveylExtension)
     cyvitryx_apply_sanitizer(CyVitryxCyveylExtension)
+    cyvitryx_apply_tracing(CyVitryxCyveylExtension)
     list(APPEND CYVITRYX_EXPORT_TARGETS CyVitryxCyveylExtension)
 endif()
 
@@ -286,12 +305,18 @@ if(CYVITRYX_BUILD_TESTS)
         cyvitryx_apply_sanitizer(${name})
         cyvitryx_copy_runtime_dlls(${name})
         add_test(NAME ${name} COMMAND ${name})
+        cyvitryx_sanitizer_test_env(${name})
     endfunction()
 
     cyvitryx_add_test(cyvitryx_contracts tests/Contracts.cpp CyVitryx::GpuShaders)
     cyvitryx_add_test(cyvitryx_layout_widgets tests/LayoutAndWidgetsRegression.cpp)
     cyvitryx_add_test(cyvitryx_text_document tests/TextAndDocumentRegression.cpp)
     cyvitryx_add_test(cyvitryx_anim_focus tests/AnimationAndFocusRegression.cpp)
+    cyvitryx_add_test(cyvitryx_trace tests/TraceIntegration.cpp)
+    cyvitryx_apply_tracing(cyvitryx_trace)
+    if(CYVITRYX_TRACE)
+        target_link_libraries(cyvitryx_trace PRIVATE CyInsightLib::Trace)
+    endif()
     if(CYVITRYX_BUILD_GPU_TESTS)
         cyvitryx_add_test(cyvitryx_gpu_ui_parity tests/GpuUiParityRegression.cpp CyVitryx::VulkanRunner)
         target_include_directories(cyvitryx_gpu_ui_parity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -312,6 +337,7 @@ if(CYVITRYX_BUILD_MEASUREMENTS)
     cyvitryx_apply_sanitizer(cyvitryx_measurements)
     cyvitryx_copy_runtime_dlls(cyvitryx_measurements)
     add_test(NAME cyvitryx_measurements COMMAND cyvitryx_measurements)
+    cyvitryx_sanitizer_test_env(cyvitryx_measurements)
 endif()
 
 if(CYVITRYX_BUILD_EXAMPLES)
@@ -327,6 +353,8 @@ if(CYVITRYX_BUILD_EXAMPLES)
     cyvitryx_add_example(cyvitryx_example_inventory_dnd examples/InventoryVirtualGridDragDrop.cpp)
     cyvitryx_add_example(cyvitryx_example_timeline_springs examples/TimelineAndSpringAnimationDemo.cpp)
     cyvitryx_add_example(cyvitryx_example_worldspace_cockpit examples/WorldSpaceCockpitPanel.cpp)
+    cyvitryx_add_example(cyvitryx_example_trace examples/TraceUiFrames.cpp)
+    cyvitryx_apply_tracing(cyvitryx_example_trace)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -339,6 +367,8 @@ install(TARGETS ${CYVITRYX_EXPORT_TARGETS}
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
 )
 install(DIRECTORY include/cyvitryx DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(FILES "${CYVITRYX_GENERATED_INCLUDE_DIR}/cyvitryx/core/Version.h"
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/cyvitryx/core")
 install(DIRECTORY shaders/cyvitryx DESTINATION "${CYVITRYX_INSTALL_SHADERS_DIR}")
 install(DIRECTORY third_party/licenses DESTINATION "${CMAKE_INSTALL_DATADIR}/CyVitryx")
 install(FILES LICENSE VERSION.md third_party/manifest.json DESTINATION "${CMAKE_INSTALL_DATADIR}/CyVitryx")
@@ -356,7 +386,8 @@ configure_package_config_file(
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/CyVitryxConfigVersion.cmake"
     VERSION "${PROJECT_VERSION}"
-    COMPATIBILITY SameMajorVersion
+    # 0.x: minor versions are not API compatible (0.1 must not satisfy a request for 0.9).
+    COMPATIBILITY SameMinorVersion
 )
 install(EXPORT CyVitryxTargets
     FILE CyVitryxTargets.cmake

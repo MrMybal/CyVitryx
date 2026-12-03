@@ -43,7 +43,7 @@ Start with the complete [English manual](../Documentation/Documentation.html#/en
 | `CyVitryx::Core` | Pure C++20 retained UI engine (links `CySokl::CySokl`, `CySkalyr::CySkalyr`, `Threads::Threads`). Zero Vulkan. |
 | `CyVitryx::GpuShaders` | Slang shader library (`CyVitryxShared`, `UiMaterialInterface`, `UiSdfPrimitives`, `UiMsdfText`, `UiBackdropBlur`, `UiEffectsLib`, `UiComposite`) + compile definitions `CYVITRYX_SHADERS_DIR` & `CYVITRYX_SHARED_INCLUDE_DIR`. |
 | `CyVitryx::CyVitryx` | Umbrella target (`Core` + `GpuShaders`). |
-| `CyVitryx::CyveylExtension` | Opt-in (`CYVITRYX_ENABLE_CYVEYL=ON`, OFF by default). Implements `cyveyl::renderer::IRenderExtension`. |
+| `CyVitryx::CyveylExtension` | Experimental opt-in (`CYVITRYX_ENABLE_CYVEYL=ON`, OFF by default). Implements `cyveyl::renderer::IRenderExtension`; registers shader include dirs passed at runtime via `setShaderIncludeDirs()` and records no render pass yet. |
 | `CyVitryx_SHADERS_DIR` | Installed path to `shaders/` for Slang `-I` include discovery. |
 | `CyVitryx_SLANG_INCLUDE_DIRS` | Both `${CyVitryx_SHADERS_DIR}` and `${CyVitryx_INCLUDE_DIR}` for dual-language `#include "cyvitryx/shared/GpuUiDraw.h"`. |
 
@@ -67,7 +67,7 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH="<CyVitryx_INSTALL_PREFIX>;<CySkalyr_INS
 - **RenderGraph injection stages**:
   - `RenderStage::TransparentAndVolumetric`: declares HDR color/depth dependencies and computes camera-relative panel matrices. It does not currently bind a pipeline or draw the panels.
   - `RenderStage::UiOverlay`: declares backdrop and overlay passes using `FrameBlackboard::ldrOutputTarget`. Its execution callbacks do not currently issue `UiBackdropBlur` or `UiComposite` compute dispatches.
-- **Execution boundary**: the extension registers shader paths and graph passes on the existing device. Full UI rendering still requires backend implementation. The separate headless VulkanRunner exercises shaders independently of this extension.
+- **Execution boundary**: the extension is experimental. It registers the shader include paths given to `setShaderIncludeDirs()` (feed it `CyVitryx_SHADERS_DIR` / `CyVitryx_SLANG_INCLUDE_DIRS` from the package) and records **no** render-graph pass: UI composition in Cyveyl needs bindless variants of `UiComposite.slang` / `UiBackdropBlur.slang`. The headless VulkanRunner is a build-tree test tool, not installed or exported.
 - **Shared Slang modules**: Pass `${CyVitryx_SLANG_INCLUDE_DIRS}` to `ShaderSystem::addDefaultIncludeDir(...)` so game/VFX UI shaders can `import UiMaterialInterface;` and implement `interface IUiMaterial`.
 - **Pinned 16B GPU ABI** (`include/cyvitryx/shared/GpuUiDraw.h`): `GpuUiFrameUniforms` (64B), `GpuUiClipRect` (32B), `GpuUiMaterialUniforms` (160B), `GpuUiPrimitive` (192B), `GpuUiBackdropPassDesc` (32B).
 
@@ -130,7 +130,7 @@ These are host-facing editing APIs. This repository does not ship a standalone v
 ---
 
 ## 7. Build and Runtime Constraints
-- The C++ configure/build uses already installed or vendored dependencies, without source downloads. Documentation generation has a separate Node.js toolchain.
+- Normal C++ builds use installed/vendored dependencies. Optional `CYVITRYX_TRACE=ON` may fetch pinned CyInsightLib when the host has not provided a target or installed package. The host owns its session and runtime deployment; see the [tracing guide](../Documentation/Documentation.html#/en/tracing). Documentation generation has a separate Node.js toolchain.
 - Zero Vulkan headers exposed by `CyVitryx::Core` or `CyVitryx::CyVitryx`.
 - Strict IEEE floating-point (`/fp:precise`, `-fno-fast-math -ffp-contract=off`), matching `CySkalyr` determinism.
 - **0 heap allocations per frame** applies to the prepared steady-state workloads in the measurement program. Widget creation, buffer growth and string updates can allocate.
