@@ -10,7 +10,7 @@ revision: 3
 
 ## Required packages {#requirements}
 
-Use CMake 3.24 or later and a C++20 compiler. The Python helpers require Python 3. On Windows the default generator is Visual Studio 2022 x64; elsewhere it is Ninja. Install CySokl 0.2 and CySkalyr 0.10 first, with matching static/shared flavours.
+Use CMake 3.24 or later and a C++20 compiler. The Python helpers require Python 3. On Windows the default generator is Visual Studio 2022 x64; elsewhere it is Ninja. Install CySokl 0.3.1 and CySkalyr 0.12.0 first, with matching static/shared flavours.
 
 CMake looks for their installed packages in sibling `build/install` directories, or `build/install-linux` on Linux. For another layout, provide installation prefixes through `CMAKE_PREFIX_PATH` or the helper's `--prefix-path` option.
 

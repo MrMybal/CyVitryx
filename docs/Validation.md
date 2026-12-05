@@ -12,7 +12,7 @@ Validated on **Windows x64 (MSVC 19.40 / VS 2022, `/W4 /permissive- /fp:precise`
 | `cyvitryx_anim_focus` | Exact cubic Bézier solver, `UiTimeline` animating Transform + Color + **Slang shader uniforms** + `EventTrack` → `IUiSoundSink`, `CriticallyDampedSpring` monotonic convergence, `StateTransitionController`, 4-direction gamepad `SpatialFocus` on irregular grid + Focus Ring spring, `IPromptProvider`, LWC 100 km tilted 3D cockpit `WorldSpacePanel` raycast | PASS |
 | `cyvitryx_gpu_ui_parity` | Headless Vulkan 1.3 offscreen compute render (`UiBackdropBlur` Kawase Downsample/Upsample + `UiComposite` SDF/MSDF/FrostedGlass/LiquidGauge/Hologram/Colorblind Achromatopsia) on RTX 3090 with **live `VK_LAYER_KHRONOS_validation`** | **PASS (0 VVL errors)** |
 | `cyvitryx_measurements` | Performance benchmarks + global `operator new` override proving **0 heap allocations per frame** | **PASS (0 allocs/frame)** |
-| `cyvitryx_cyveyl_extension` | Optional `CyVitryx::CyveylExtension` compiled against `Cyveyl 2.0.1` (`RenderStage::UiOverlay` + `TransparentAndVolumetric` RenderGraph pass recording) | PASS |
+| `cyvitryx_cyveyl_extension` | Optional `CyVitryx::CyveylExtension` compiled against `Cyveyl 2.3.0` (`RenderStage::UiOverlay` + `TransparentAndVolumetric` RenderGraph pass recording) | PASS |
 | Standalone Consumer | `find_package(CyVitryx CONFIG REQUIRED)` against installed `build/install` verifying headers, libraries, and `CyVitryx_SHADERS_DIR` | PASS |
 
 ## 2. Measured Performance & Zero-Allocation Proof (`cyvitryx_measurements`)
@@ -36,6 +36,6 @@ python scripts/validate.py --slang-dir <SLANG_ROOT>
 # + Headless Vulkan 1.3 GPU Parity with Validation Layers
 python scripts/validate.py --gpu --slang-dir <SLANG_ROOT> --vk-layer-path <VVL_DIR>
 
-# + Optional Cyveyl 2.0.1 RenderExtension
+# + Optional Cyveyl 2.3.0 RenderExtension
 python scripts/validate.py --cyveyl --slang-dir <SLANG_ROOT>
 ```

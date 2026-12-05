@@ -1,6 +1,6 @@
 # CyVitryx documentation toolchain
 
-The public library manual is generated with **CyDoc 0.2.0**, independently of the CyVitryx **0.1.0** library version. Its English and French inputs are in `manual/en` and `manual/fr`. Edit those inputs and regenerate; do not edit the generated `Documentation/DocData` files.
+The public library manual is generated with **CyDoc 0.2.0**, independently of the CyVitryx **0.2.0** library version. Its English and French inputs are in `manual/en` and `manual/fr`. Edit those inputs and regenerate; do not edit the generated `Documentation/DocData` files.
 
 From this directory, with Node.js 22 or later:
 

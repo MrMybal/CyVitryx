@@ -7,13 +7,13 @@ set(CYVITRYX_TRACE_SHARED_RUNTIME OFF)
 set(CYVITRYX_TRACE_RUNTIME_FETCHED OFF)
 if(CYVITRYX_TRACE)
     if(NOT TARGET CyInsightLib::CyInsightLib)
-        find_package(CyInsightLib 0.1.0 CONFIG QUIET)
+        find_package(CyInsightLib 0.1.1 CONFIG QUIET)
     endif()
     if(NOT TARGET CyInsightLib::CyInsightLib AND CYVITRYX_TRACE_FETCH)
         include(FetchContent)
         FetchContent_Declare(CyInsightLib
             GIT_REPOSITORY https://github.com/MrMybal/CyInsightLib.git
-            GIT_TAG fc67532b4e4d4a848820e537b594ccb003ef3895
+            GIT_TAG bc844721f2c1be0d037cc506be4f7d0d921329a4 # v0.1.1
             GIT_SUBMODULES "")
         function(cyvitryx_provide_trace_runtime)
             set(BUILD_SHARED_LIBS ON)
@@ -28,7 +28,7 @@ if(CYVITRYX_TRACE)
         set(CYVITRYX_TRACE_RUNTIME_FETCHED ON)
     endif()
     if(NOT TARGET CyInsightLib::CyInsightLib)
-        message(FATAL_ERROR "CYVITRYX_TRACE requires CyInsightLib::CyInsightLib. Provide the common target, install CyInsightLib 0.1.0, or enable CYVITRYX_TRACE_FETCH (network download, build-tree only: such a build cannot be installed).")
+        message(FATAL_ERROR "CYVITRYX_TRACE requires CyInsightLib::CyInsightLib. Provide the common target, install CyInsightLib 0.1.1, or enable CYVITRYX_TRACE_FETCH (network download, build-tree only: such a build cannot be installed).")
     endif()
     get_target_property(_cyv_trace_runtime_type CyInsightLib::CyInsightLib TYPE)
     if(_cyv_trace_runtime_type STREQUAL "SHARED_LIBRARY")
@@ -39,14 +39,14 @@ if(CYVITRYX_TRACE)
         # declare find_dependency(CyInsightLib) on a library that is not installed anywhere. Build-tree use
         # stays fine; installing is refused (before any file is copied) with an actionable message.
         message(WARNING "CyVitryx: tracing uses a FetchContent copy of CyInsightLib. This build tree can be used "
-                        "as is, but 'cmake --install' is disabled: install CyInsightLib 0.1.0 (or provide the "
+                        "as is, but 'cmake --install' is disabled: install CyInsightLib 0.1.1 (or provide the "
                         "CyInsightLib::CyInsightLib target) and reconfigure with CYVITRYX_TRACE_FETCH=OFF to "
                         "produce an installable traced package.")
         install(CODE [[
             message(FATAL_ERROR
                 "CyVitryx: refusing to install a traced build whose CyInsightLib runtime was fetched with "
                 "FetchContent and is not installed (the exported package would require a missing "
-                "CyInsightLib dependency). Install CyInsightLib 0.1.0, reconfigure with CYVITRYX_TRACE_FETCH=OFF "
+                "CyInsightLib dependency). Install CyInsightLib 0.1.1, reconfigure with CYVITRYX_TRACE_FETCH=OFF "
                 "so the installed package is found, then install again.")
         ]] ALL_COMPONENTS)
     endif()

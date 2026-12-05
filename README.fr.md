@@ -13,7 +13,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.1.0</strong></a><br><strong>Distribution des sources</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.2.0</strong></a><br><strong>Distribution des sources</strong></p>
       <p><a href="https://github.com/MrMybal/CyVitryx/archive/refs/heads/main.zip">Télécharger les sources</a><br><sub>Compilation avec CMake</sub></p>
     </td>
   </tr>
@@ -23,7 +23,7 @@
 
 CyVitryx est une bibliothèque C++20 et Slang destinée aux développeurs de menus de jeu, de HUD et de panneaux 3D interactifs dans Cyngine. Elle associe arbre de widgets retenu, mise en page, styles, animations et liaisons de données, puis produit une `UiDrawList` regroupée en lots pour le moteur de rendu hôte.
 
-> **Distribution des sources · 0.1.0**
+> **Distribution des sources · 0.2.0**
 >
 > Compilez la bibliothèque et les exemples depuis les sources. Consultez les [notes de version et limites actuelles](VERSION.fr.md), notamment le périmètre de l’intégration Cyveyl optionnelle.
 
@@ -49,7 +49,7 @@ Les exemples construisent des listes de dessin et exercent les fonctions de la b
 La distribution des sources contient la bibliothèque, les exemples et un manuel anglais/français hors ligne. Aucune application CyVitryx précompilée n’est à installer. Windows x64 est l’environnement décrit dans le rapport de validation existant. Les chaînes de compilation Linux/macOS et l’assistant Android ARM64 sont proposés sous forme de sources ; validez-les pour votre cible.
 
 1. Téléchargez l’[archive des sources](https://github.com/MrMybal/CyVitryx/archive/refs/heads/main.zip) ou clonez le dépôt.
-2. Fournissez les paquets installés **CySokl 0.2** et **CySkalyr 0.10**, avec des variantes statiques/partagées identiques.
+2. Fournissez les paquets installés **CySokl 0.3.1** et **CySkalyr 0.12.0**, avec des variantes statiques/partagées identiques.
 3. Compilez et installez avec CMake en suivant les instructions ci-dessous.
 
 Pour le manuel, extrayez l’archive complète et ouvrez `Documentation/Documentation.html`. Conservez son dossier `DocData/` à côté. GitHub présente le fichier HTML comme un fichier du dépôt ; sa lecture locale ne demande ni serveur, ni Node.js, ni compte.
@@ -60,7 +60,7 @@ Pour le manuel, extrayez l’archive complète et ouvrez `Documentation/Document
 
 - CMake 3.24+, un compilateur C++20 et Python 3 pour les scripts d’assistance.
 - Visual Studio 2022 sous Windows ; Ninja et un compilateur adapté pour l’assistant portable.
-- CySokl 0.2 et CySkalyr 0.10 installés. La compilation cherche dans les dossiers voisins `CySokl/build/install` et `CySkalyr/build/install` (`install-linux` sous Linux).
+- CySokl 0.3.1 et CySkalyr 0.12.0 installés. La compilation cherche dans les dossiers voisins `CySokl/build/install` et `CySkalyr/build/install` (`install-linux` sous Linux).
 - Le compilateur Slang `slangc` pour produire le SPIR-V et effectuer la validation GPU. Le cœur CPU peut être compilé sans lui.
 
 ```sh
@@ -94,7 +94,7 @@ Les tests GPU demandent un périphérique et un pilote Vulkan 1.3 ainsi que Slan
 Liez un paquet installé à votre application :
 
 ```cmake
-find_package(CyVitryx 0.1 CONFIG REQUIRED)
+find_package(CyVitryx 0.2 CONFIG REQUIRED)
 add_executable(MyHud main.cpp)
 target_link_libraries(MyHud PRIVATE CyVitryx::CyVitryx)
 ```
@@ -113,13 +113,13 @@ CyVitryx utilise la [licence MIT](LICENSE), copyright © 2026 MrMybal CyberAlien
 
 | Bibliothèque · sources | Licence · texte | Utilisation / périmètre |
 | --- | --- | --- |
-| CySokl 0.2 | [MIT](third_party/licenses/cysokl.LICENSE.txt) | Paquet de base installé requis ; lié à Core. |
-| CySkalyr 0.10 | [MIT](third_party/licenses/cyskalyr.LICENSE.txt) | Paquet mathématique installé requis ; lié à Core. |
+| CySokl 0.3.1 | [MIT](third_party/licenses/cysokl.LICENSE.txt) | Paquet de base installé requis ; lié à Core. |
+| CySkalyr 0.12.0 | [MIT](third_party/licenses/cyskalyr.LICENSE.txt) | Paquet mathématique installé requis ; lié à Core. |
 | [stb_truetype 1.26](https://github.com/nothings/stb) | [MIT OR Unlicense](third_party/licenses/stb.LICENSE.txt) | Sources intégrées ; lecture des polices et génération d’atlas dans Core. |
 | [volk](https://github.com/zeux/volk) | [MIT](third_party/licenses/volk.LICENSE.md) | Chargeur Vulkan intégré ; uniquement pour VulkanRunner optionnel. |
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | [Apache-2.0 OR MIT](third_party/licenses/vulkan-headers.LICENSE.md) | Déclarations Vulkan intégrées ; uniquement pour VulkanRunner optionnel. |
 | Cyveyl | [MIT](third_party/licenses/cyveyl.LICENSE.txt) | Intégration optionnelle au moteur de rendu installé. |
-| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/licenses/cyinsightlib.LICENSE.txt) | Runtime de suivi optionnel partagé avec l’application hôte. |
+| [CyInsightLib 0.1.1](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/licenses/cyinsightlib.LICENSE.txt) | Runtime de suivi optionnel partagé avec l’application hôte. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc/tree/v0.2.0) | [MIT](Documentation/DocData/assets/licenses/CyDoc.LICENSE.txt) | Génération du manuel et lecteur distribué ; indépendant de l’exécution C++. |
 
 Conservez les notices complètes fournies avec ces composants. Le [manifeste des sources intégrées](third_party/manifest.json) indique les versions et les empreintes SHA-256 des dépendances C/C++ incluses.

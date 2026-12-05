@@ -10,7 +10,7 @@ sourceRevision: 3
 
 ## Paquets requis {#requirements}
 
-Utilisez CMake 3.24 ou plus et un compilateur C++20. Les assistants demandent Python 3. Sous Windows, le générateur par défaut est Visual Studio 2022 x64 ; ailleurs, c’est Ninja. Installez d’abord CySokl 0.2 et CySkalyr 0.10, avec des variantes statiques/partagées identiques.
+Utilisez CMake 3.24 ou plus et un compilateur C++20. Les assistants demandent Python 3. Sous Windows, le générateur par défaut est Visual Studio 2022 x64 ; ailleurs, c’est Ninja. Installez d’abord CySokl 0.3.1 et CySkalyr 0.12.0, avec des variantes statiques/partagées identiques.
 
 CMake cherche leurs paquets installés dans les dossiers voisins `build/install`, ou `build/install-linux` sous Linux. Pour une autre organisation, fournissez les préfixes d’installation avec `CMAKE_PREFIX_PATH` ou l’option `--prefix-path` de l’assistant.
 

@@ -12,7 +12,7 @@ next: widgets
 
 ## Prepare the package {#package}
 
-Install CySokl 0.2, CySkalyr 0.10 and CyVitryx with compatible compiler, runtime and static/shared settings. Add their installation prefixes to `CMAKE_PREFIX_PATH`. The [build guide](doc:building) explains the library-side options.
+Install CySokl 0.3.1, CySkalyr 0.12.0 and CyVitryx with compatible compiler, runtime and static/shared settings. Add their installation prefixes to `CMAKE_PREFIX_PATH`. The [build guide](doc:building) explains the library-side options.
 
 Create an application with this `CMakeLists.txt` and the `main.cpp` below:
 
@@ -20,7 +20,7 @@ Create an application with this `CMakeLists.txt` and the `main.cpp` below:
 cmake_minimum_required(VERSION 3.24)
 project(MyHud LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
-find_package(CyVitryx 0.1 CONFIG REQUIRED)
+find_package(CyVitryx 0.2 CONFIG REQUIRED)
 add_executable(MyHud main.cpp)
 target_link_libraries(MyHud PRIVATE CyVitryx::CyVitryx)
 ```
