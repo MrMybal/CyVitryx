@@ -20,7 +20,7 @@ python scripts/build.py --trace
 
 On Windows, the `windows-x64-trace` CMake preset also selects this mode. Trace collection is independent of optimization; this preset builds Release. With tracing OFF, instrumentation arguments are not evaluated, no CyInsightLib runtime is linked and CyInsightLib is not retrieved.
 
-With tracing ON, CyVitryx first reuses an existing `CyInsightLib::CyInsightLib` target, then looks for an installed CyInsightLib 0.1.0 package. Otherwise it fetches revision `fc67532b4e4d4a848820e537b594ccb003ef3895` from the private GitHub repository, building one shared runtime. Use your normal Git credentials. Set `CYVITRYX_TRACE_FETCH=OFF` to require a provided target or installed package. The standard `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` override accepts a local checkout.
+With tracing ON, CyVitryx first reuses an existing `CyInsightLib::CyInsightLib` target, then looks for an installed CyInsightLib 0.1.1 package. Otherwise it fetches tag `v0.1.1` (revision `bc844721f2c1be0d037cc506be4f7d0d921329a4`) from the public GitHub repository, building one shared runtime. Set `CYVITRYX_TRACE_FETCH=OFF` to require a provided target or installed package. The standard `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` override accepts a local checkout.
 
 ## Let the application own the session {#session}
 

@@ -20,7 +20,7 @@ python scripts/build.py --trace
 
 Sous Windows, le préréglage CMake `windows-x64-trace` sélectionne aussi ce mode. La collecte est indépendante de l’optimisation ; ce préréglage compile en Release. Lorsque le suivi est désactivé, les arguments d’instrumentation ne sont pas évalués, aucun runtime CyInsightLib n’est lié et CyInsightLib n’est pas récupéré.
 
-Avec le suivi actif, CyVitryx réutilise d’abord une cible `CyInsightLib::CyInsightLib` existante, puis cherche un paquet CyInsightLib 0.1.0 installé. Sinon, il récupère la révision `fc67532b4e4d4a848820e537b594ccb003ef3895` depuis le dépôt GitHub privé et compile un runtime partagé. Utilisez vos identifiants Git habituels. Définissez `CYVITRYX_TRACE_FETCH=OFF` pour imposer une cible fournie ou un paquet installé. La surcharge standard `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` accepte une copie locale des sources.
+Avec le suivi actif, CyVitryx réutilise d’abord une cible `CyInsightLib::CyInsightLib` existante, puis cherche un paquet CyInsightLib 0.1.1 installé. Sinon, il récupère l’étiquette `v0.1.1` (révision `bc844721f2c1be0d037cc506be4f7d0d921329a4`) depuis le dépôt GitHub public et compile un runtime partagé. Définissez `CYVITRYX_TRACE_FETCH=OFF` pour imposer une cible fournie ou un paquet installé. La surcharge standard `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` accepte une copie locale des sources.
 
 ## Confier la session à l’application {#session}
 

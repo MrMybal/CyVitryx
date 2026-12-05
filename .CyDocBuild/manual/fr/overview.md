@@ -10,7 +10,7 @@ next: quickstart
 
 ## Choisir un point de départ {#start}
 
-CyVitryx 0.1.0 fournit les widgets, la mise en page et les interactions d’une interface de jeu. Votre application possède la fenêtre, la boucle d’événements, le périphérique graphique et la présentation finale. Utilisez les fonctions de création C++ ou des documents `.cyui` pour décrire menus, HUD et panneaux interactifs dans le monde 3D.
+CyVitryx 0.2.0 fournit les widgets, la mise en page et les interactions d’une interface de jeu. Votre application possède la fenêtre, la boucle d’événements, le périphérique graphique et la présentation finale. Utilisez les fonctions de création C++ ou des documents `.cyui` pour décrire menus, HUD et panneaux interactifs dans le monde 3D.
 
 - [Intégrer un premier panneau](doc:quickstart).
 - [Configurer la compilation de la bibliothèque](doc:building).

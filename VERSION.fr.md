@@ -1,10 +1,18 @@
-# CyVitryx 0.1.0
+# CyVitryx 0.2.0
 
 [English](VERSION.md) · [README](README.fr.md)
 
 ## Distribution
 
 CyVitryx est distribué sous forme de bibliothèque C++20 et Slang en sources. Ce numéro de version désigne le paquet CMake et les en-têtes publics. Il ne désigne ni un éditeur autonome, ni une application précompilée.
+
+## 0.2.0 — mise à jour des dépendances
+
+Version mineure : ni l’interface ni le comportement de CyVitryx ne changent, mais le paquet installé demande des dépendances plus récentes (une demande de CyVitryx 0.1 n’accepte pas 0.2). Les dépendances passent aux dernières versions installées dans les préfixes officiels voisins (`../CySokl/build/install*`, `../CySkalyr/build/install*`, `../Cyveyl/build/install`, `../Cyprism/build/install`) :
+
+- CySokl **0.3.1** et CySkalyr **0.12.0** (au lieu de 0.2 et 0.10). `CMakeLists.txt` et le `CyVitryxConfig.cmake` installé demandent ces versions.
+- Suivi optionnel : CyInsightLib **0.1.1** (étiquette `v0.1.1`, commit `bc84472`, désormais dépôt public). `CYVITRYX_TRACE_FETCH` récupère cette étiquette ; un paquet installé doit être en 0.1.1 ou une version ultérieure compatible.
+- `CyVitryx::CyveylExtension` optionnelle : Cyveyl **2.3.0**, qui apporte Cyprisme 0.8. Son interface `IRenderExtension` ne change pas pour CyVitryx ; recompilez l’extension avec Cyveyl 2.3.0, comme Cyveyl l’exige.
 
 ## Fonctionnalités incluses
 
@@ -16,7 +24,7 @@ CyVitryx est distribué sous forme de bibliothèque C++20 et Slang en sources. C
 
 ## Prérequis
 
-CMake 3.24+, C++20, CySokl 0.2 et CySkalyr 0.10 avec des variantes statiques/partagées identiques. La compilation des shaders utilise Slang. Les tests GPU demandent Vulkan 1.3. L’intégration Cyveyl optionnelle demande son paquet installé.
+CMake 3.24+, C++20, CySokl 0.3.1 et CySkalyr 0.12.0 avec des variantes statiques/partagées identiques. La compilation des shaders utilise Slang. Les tests GPU demandent Vulkan 1.3. L’intégration Cyveyl optionnelle demande son paquet installé.
 
 ## Limites actuelles
 

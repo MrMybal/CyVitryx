@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CyVitryx VERSION 0.1.0 LANGUAGES CXX)
+project(CyVitryx VERSION 0.2.0 LANGUAGES CXX)
 
 # CyVitryx — Shader-Driven In-Game UI, HUD & Diegetic 3D UI Engine of Cyngine.
 # Copyright (c) 2026 MrMybal CyberAlien — MIT License.
@@ -60,7 +60,7 @@ function(cyvitryx_sanitizer_test_env test_name)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# Cyngine base libraries: CySokl 0.2 & CySkalyr 0.10 (installed packages only)
+# Cyngine base libraries: CySokl 0.3.1 & CySkalyr 0.12.0 (official installed packages only)
 # ---------------------------------------------------------------------------
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(_cyv_dep_prefix_name "install-linux")
@@ -69,8 +69,8 @@ else()
 endif()
 get_filename_component(_cyv_cysokl_hint "${CMAKE_CURRENT_SOURCE_DIR}/../CySokl/build/${_cyv_dep_prefix_name}" ABSOLUTE)
 get_filename_component(_cyv_cyskalyr_hint "${CMAKE_CURRENT_SOURCE_DIR}/../CySkalyr/build/${_cyv_dep_prefix_name}" ABSOLUTE)
-find_package(CySokl 0.2 CONFIG REQUIRED PATHS "${_cyv_cysokl_hint}")
-find_package(CySkalyr 0.10 CONFIG REQUIRED PATHS "${_cyv_cyskalyr_hint}")
+find_package(CySokl 0.3.1 CONFIG REQUIRED PATHS "${_cyv_cysokl_hint}")
+find_package(CySkalyr 0.12.0 CONFIG REQUIRED PATHS "${_cyv_cyskalyr_hint}")
 
 get_target_property(_cyv_cysokl_type CySokl::CySokl TYPE)
 get_target_property(_cyv_cyskalyr_type CySkalyr::CySkalyr TYPE)
@@ -271,12 +271,13 @@ endif()
 if(CYVITRYX_ENABLE_CYVEYL)
     if(EXISTS "${_cyv_cyveyl_hint}")
         list(APPEND CMAKE_PREFIX_PATH "${_cyv_cyveyl_hint}")
-        get_filename_component(_cyv_cyprism_hint "${CMAKE_CURRENT_SOURCE_DIR}/../Cyprism/build/install" ABSOLUTE)
-        if(EXISTS "${_cyv_cyprism_hint}")
-            list(APPEND CMAKE_PREFIX_PATH "${_cyv_cyprism_hint}")
+        # Cyveyl 2.3 requires Cyprisme 0.8 (package Cyprisme, installed by the sibling Cyprism repository).
+        get_filename_component(_cyv_cyprisme_hint "${CMAKE_CURRENT_SOURCE_DIR}/../Cyprism/build/install" ABSOLUTE)
+        if(EXISTS "${_cyv_cyprisme_hint}")
+            list(APPEND CMAKE_PREFIX_PATH "${_cyv_cyprisme_hint}")
         endif()
     endif()
-    find_package(Cyveyl 2.0.1 CONFIG REQUIRED)
+    find_package(Cyveyl 2.3.0 CONFIG REQUIRED)
     message(STATUS "CyVitryx: building CyVitryx::CyveylExtension against Cyveyl ${Cyveyl_VERSION} (${Cyveyl_DIR})")
     add_library(CyVitryxCyveylExtension STATIC src/integration/CyveylUiExtension.cpp)
     add_library(CyVitryx::CyveylExtension ALIAS CyVitryxCyveylExtension)

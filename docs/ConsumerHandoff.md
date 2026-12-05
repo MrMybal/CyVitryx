@@ -1,6 +1,6 @@
 # CyVitryx Consumer Handoff Guide
 
-Contract offered by **CyVitryx 0.1.0** (MIT — Copyright © 2026 MrMybal CyberAlien) to downstream **Cyngine** modules: **`Cyveyl`**, **`CyngineCore`**, **`CyngineEditor`**, **`CyPylor`**, and **`CyPhonyr`**.
+Contract offered by **CyVitryx 0.2.0** (MIT — Copyright © 2026 MrMybal CyberAlien) to downstream **Cyngine** modules: **`Cyveyl`**, **`CyngineCore`**, **`CyngineEditor`**, **`CyPylor`**, and **`CyPhonyr`**.
 
 Start with the complete [English manual](../Documentation/Documentation.html#/en/overview) or [French manual](../Documentation/Documentation.html#/fr/overview). The generated manual is installed under `share/CyVitryx/Documentation`. This document records integration contracts; the Cyveyl execution boundary below describes the current implementation.
 
@@ -49,7 +49,7 @@ Start with the complete [English manual](../Documentation/Documentation.html#/en
 
 ### Minimal Consumer `CMakeLists.txt`
 ```cmake
-find_package(CyVitryx 0.1 CONFIG REQUIRED) # finds CySokl 0.2 & CySkalyr 0.10 automatically
+find_package(CyVitryx 0.2 CONFIG REQUIRED) # finds CySokl 0.3.1 & CySkalyr 0.12.0 automatically
 
 add_executable(MyGameHud main.cpp)
 target_link_libraries(MyGameHud PRIVATE CyVitryx::CyVitryx)

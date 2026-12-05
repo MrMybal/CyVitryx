@@ -102,7 +102,7 @@ def main() -> int:
         else:
             print("-- NOTE: --trace --trace-fetch built against a FETCHED CyInsightLib runtime, which cannot be "
                   "installed (cmake/CyInsight.cmake refuses it): skipping the install and consumer checks, as with "
-                  "--skip-install. To validate the installed traced package, install CyInsightLib 0.1.0 and run "
+                  "--skip-install. To validate the installed traced package, install CyInsightLib 0.1.1 and run "
                   "--trace --prefix-path <its prefix> without --trace-fetch.")
             args.skip_install = True
     ctest = str(Path(find_cmake()).with_name("ctest.exe" if os.name == "nt" else "ctest"))

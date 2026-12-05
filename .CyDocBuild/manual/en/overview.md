@@ -10,7 +10,7 @@ next: quickstart
 
 ## Choose a starting point {#start}
 
-CyVitryx 0.1.0 provides the widget, layout and interaction layer for a game interface. Your application owns the window, event loop, graphics device and final presentation. Use C++ factories or `.cyui` documents to describe menus, HUDs and interactive world-space panels.
+CyVitryx 0.2.0 provides the widget, layout and interaction layer for a game interface. Your application owns the window, event loop, graphics device and final presentation. Use C++ factories or `.cyui` documents to describe menus, HUDs and interactive world-space panels.
 
 - [Integrate a first panel](doc:quickstart).
 - [Configure the library build](doc:building).

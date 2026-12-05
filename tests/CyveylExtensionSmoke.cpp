@@ -1,5 +1,5 @@
 // CyVitryx - tests/CyveylExtensionSmoke.cpp
-// Verifies CyVitryx::CyveylExtension against Cyveyl 2.0.1 IRenderExtension:
+// Verifies CyVitryx::CyveylExtension against Cyveyl 2.3.0 IRenderExtension:
 // - exposes RenderStage::UiOverlay + TransparentAndVolumetric;
 // - experimental contract: records no (empty) RenderGraph pass, reports skipped UI content instead;
 // - the frame graph around it compiles headlessly (CPU contract validation, no GPU required);
